@@ -1,0 +1,1582 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 1 / Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitive Helpers
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
+    function emailKey(email) {
+      return email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email.lower() == 'directorpenny.tz@gmail.com';
+    }
+
+    function staffPath() {
+      return /databases/$(database)/documents/staff_users/$(request.auth.uid);
+    }
+
+    function hasStaffDoc() {
+      return isVerified() && exists(staffPath());
+    }
+
+    function isActiveStaff() {
+      return isBootstrapAdmin() || (hasStaffDoc() && get(staffPath()).data.is_active == true);
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (hasStaffDoc() && get(staffPath()).data.is_active == true && get(staffPath()).data.role == 'admin');
+    }
+
+    function hasPerm(perm) {
+      return isAdmin() || (
+        hasStaffDoc()
+        && get(staffPath()).data.is_active == true
+        && (get(staffPath()).data.permissions is list)
+        && get(staffPath()).data.permissions.hasAny([perm])
+      );
+    }
+
+    function isOptString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptNumber(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || (data[field] is bool);
+    }
+
+    function isAllowedRole(r) {
+      return r in ['admin', 'accountant', 'inventory_registrar', 'cashier', 'expense_recorder'];
+    }
+
+    function isValidPermList(listVal) {
+      return listVal is list
+        && listVal.size() <= 30
+        && listVal.hasOnly([
+          'pos.sell', 'pos.discount', 'pos.void', 'sales.view',
+          'inventory.view', 'inventory.create', 'inventory.edit', 'inventory.view_cost',
+          'purchasing.manage', 'expenses.create', 'expenses.view_all',
+          'finance.view_profit', 'finance.reports', 'customers.manage',
+          'orders.manage', 'customers.chat',
+          'users.manage', 'roles.manage', 'settings.manage', 'audit.view'
+        ]);
+    }
+
+    function isValidCurrency(c) {
+      return c in ['TZS', 'KES', 'USD', 'EUR', 'UGX', 'GBP'];
+    }
+
+    function isValidPaymentMethod(m) {
+      return m in ['cash', 'mobile_money', 'card', 'bank_transfer', 'credit'];
+    }
+
+    function isValidNonCreditMethod(m) {
+      return m in ['cash', 'mobile_money', 'card', 'bank_transfer'];
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (never use existing() or diff() here)
+    // -------------------------------------------------------------------------
+    function isValidStoreSettings(d) {
+      return d.id is string && isValidId(d.id)
+        && d.store_name is string && d.store_name.size() > 0 && d.store_name.size() <= 120
+        && isOptString(d, 'store_tagline', 160)
+        && d.currency_code is string && isValidCurrency(d.currency_code)
+        && d.tax_rate is number && d.tax_rate >= 0 && d.tax_rate <= 100
+        && d.tax_enabled is bool
+        && isOptBool(d, 'tax_inclusive')
+        && isOptNumber(d, 'idle_lock_minutes', 5, 120)
+        && isOptString(d, 'receipt_header', 200)
+        && isOptString(d, 'receipt_footer_en', 300)
+        && isOptString(d, 'receipt_footer_sw', 300)
+        && isOptString(d, 'address', 200)
+        && isOptString(d, 'phone', 40)
+        && isOptString(d, 'tin_number', 60)
+        && (!('role_permissions' in d) || (d.role_permissions is map && d.role_permissions.keys().hasOnly(['admin', 'accountant', 'inventory_registrar', 'cashier', 'expense_recorder'])))
+        && isOptString(d, 'updated_at', 40)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidStaffUser(d) {
+      return d.id is string && isValidId(d.id)
+        && d.auth_user_id is string && isValidId(d.auth_user_id)
+        && d.full_name is string && d.full_name.size() > 0 && d.full_name.size() <= 120
+        && d.email is string && d.email.size() > 3 && d.email.size() <= 160
+        && d.role is string && isAllowedRole(d.role)
+        && isValidPermList(d.permissions)
+        && d.phone is string && d.phone.size() <= 40
+        && (!('sex' in d) || d.sex in ['', 'male', 'female', 'other'])
+        && (!('age' in d) || d.age == null || (d.age is number && d.age >= 16 && d.age <= 120))
+        && isOptString(d, 'date_of_birth', 20)
+        && isOptString(d, 'avatar_url', 200000)
+        && isOptString(d, 'address', 240)
+        && isOptString(d, 'bio', 300)
+        && isOptString(d, 'emergency_contact', 120)
+        && d.is_active is bool
+        && d.is_protected is bool
+        && isOptString(d, 'last_login_at', 40)
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidStaffInvite(d) {
+      return d.id is string && isValidId(d.id)
+        && d.full_name is string && d.full_name.size() > 0 && d.full_name.size() <= 120
+        && d.email is string && d.email.size() > 3 && d.email.size() <= 160
+        && d.phone is string && d.phone.size() <= 40
+        && d.role is string && isAllowedRole(d.role)
+        && isValidPermList(d.permissions)
+        && d.is_active is bool
+        && d.created_by is string && d.created_by.size() > 0 && d.created_by.size() <= 128
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCategory(d) {
+      return d.id is string && isValidId(d.id)
+        && d.name_en is string && d.name_en.size() > 0 && d.name_en.size() <= 80
+        && d.name_sw is string && d.name_sw.size() > 0 && d.name_sw.size() <= 80
+        && d.slug is string && d.slug.size() > 0 && d.slug.size() <= 80 && d.slug.matches('^[a-zA-Z0-9_\\-]+$')
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidSupplier(d) {
+      return d.id is string && isValidId(d.id)
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 120
+        && d.contact_person is string && d.contact_person.size() <= 120
+        && d.phone is string && d.phone.size() <= 40
+        && d.email is string && d.email.size() <= 160
+        && d.address is string && d.address.size() <= 200
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidProduct(d) {
+      return d.id is string && isValidId(d.id)
+        && d.sku is string && d.sku.size() > 0 && d.sku.size() <= 64
+        && isOptString(d, 'barcode', 64)
+        && d.name_en is string && d.name_en.size() > 0 && d.name_en.size() <= 120
+        && d.name_sw is string && d.name_sw.size() > 0 && d.name_sw.size() <= 120
+        && isOptString(d, 'category_id', 128)
+        && isOptString(d, 'supplier_id', 128)
+        && d.buying_price is number && d.buying_price >= 0 && d.buying_price <= 1000000000
+        && d.selling_price is number && d.selling_price >= 0 && d.selling_price <= 1000000000
+        && d.stock_quantity is number && d.stock_quantity >= 0 && d.stock_quantity <= 10000000
+        && d.reorder_level is number && d.reorder_level >= 0 && d.reorder_level <= 10000000
+        && d.unit is string && d.unit.size() > 0 && d.unit.size() <= 32
+        && isOptString(d, 'batch_number', 64)
+        && isOptString(d, 'expiry_date', 16)
+        && d.is_active is bool
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(d) {
+      return d.id is string && isValidId(d.id)
+        && d.full_name is string && d.full_name.size() > 0 && d.full_name.size() <= 120
+        && d.phone is string && d.phone.size() <= 40
+        && isOptString(d, 'email', 160)
+        && isOptString(d, 'address', 200)
+        && d.credit_limit is number && d.credit_limit >= 0 && d.credit_limit <= 10000000000
+        && d.current_debt is number && d.current_debt >= 0 && d.current_debt <= 10000000000
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidSale(d) {
+      return d.id is string && isValidId(d.id)
+        && d.receipt_number is string && d.receipt_number.size() > 0 && d.receipt_number.size() <= 64
+        && isOptString(d, 'customer_id', 128)
+        && d.staff_id is string && isValidId(d.staff_id)
+        && d.staff_name is string && d.staff_name.size() > 0 && d.staff_name.size() <= 120
+        && isOptString(d, 'cash_shift_id', 128)
+        && d.subtotal is number && d.subtotal >= 0 && d.subtotal <= 10000000000
+        && d.discount_amount is number && d.discount_amount >= 0 && d.discount_amount <= 10000000000
+        && d.tax_amount is number && d.tax_amount >= 0 && d.tax_amount <= 10000000000
+        && d.total_amount is number && d.total_amount >= 0 && d.total_amount <= 10000000000
+        && d.amount_paid is number && d.amount_paid >= 0 && d.amount_paid <= 10000000000
+        && d.balance_due is number && d.balance_due >= 0 && d.balance_due <= 10000000000
+        && d.refunded_amount is number && d.refunded_amount >= 0 && d.refunded_amount <= d.total_amount + 0.01
+        && d.payment_method is string && isValidPaymentMethod(d.payment_method)
+        && d.payment_status in ['paid', 'partial', 'credit', 'partial_refund', 'refunded']
+        && isOptString(d, 'notes', 300)
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidSaleItem(d) {
+      return d.id is string && isValidId(d.id)
+        && d.sale_id is string && isValidId(d.sale_id)
+        && d.product_id is string && isValidId(d.product_id)
+        && d.staff_id is string && isValidId(d.staff_id)
+        && d.product_name_en is string && d.product_name_en.size() > 0 && d.product_name_en.size() <= 120
+        && d.product_name_sw is string && d.product_name_sw.size() > 0 && d.product_name_sw.size() <= 120
+        && d.sku is string && d.sku.size() > 0 && d.sku.size() <= 64
+        && d.quantity is number && d.quantity > 0 && d.quantity <= 100000
+        && d.returned_quantity is number && d.returned_quantity >= 0 && d.returned_quantity <= d.quantity
+        && d.unit_price is number && d.unit_price >= 0 && d.unit_price <= 1000000000
+        && d.discount_amount is number && d.discount_amount >= 0 && d.discount_amount <= 1000000000
+        && d.line_total is number && d.line_total >= 0 && d.line_total <= 10000000000
+        && d.createdAt is timestamp;
+    }
+
+    function isValidSaleReturn(d) {
+      return d.id is string && isValidId(d.id)
+        && d.return_number is string && d.return_number.size() > 0 && d.return_number.size() <= 64
+        && d.sale_id is string && isValidId(d.sale_id)
+        && d.receipt_number is string && d.receipt_number.size() > 0 && d.receipt_number.size() <= 64
+        && d.staff_id is string && isValidId(d.staff_id)
+        && d.staff_name is string && d.staff_name.size() > 0 && d.staff_name.size() <= 120
+        && d.reason in ['damaged', 'wrong_item', 'defective', 'customer_changed_mind', 'other']
+        && isOptString(d, 'notes', 300)
+        && d.total_refund is number && d.total_refund >= 0 && d.total_refund <= 10000000000
+        && d.restock_items is bool
+        && d.items is list && d.items.size() > 0 && d.items.size() <= 50 && d.items[0] is map
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidCashShift(d) {
+      return d.id is string && isValidId(d.id)
+        && d.shift_number is string && d.shift_number.size() > 0 && d.shift_number.size() <= 64
+        && d.staff_id is string && isValidId(d.staff_id)
+        && d.staff_name is string && d.staff_name.size() > 0 && d.staff_name.size() <= 120
+        && d.status in ['open', 'closed']
+        && d.opening_float is number && d.opening_float >= 0 && d.opening_float <= 1000000000
+        && isOptNumber(d, 'closing_cash_counted', 0, 10000000000)
+        && d.expected_cash is number && d.expected_cash >= -10000000000 && d.expected_cash <= 10000000000
+        && isOptNumber(d, 'variance', -10000000000, 10000000000)
+        && d.total_cash_sales is number && d.total_cash_sales >= 0 && d.total_cash_sales <= 10000000000
+        && d.total_mobile_sales is number && d.total_mobile_sales >= 0 && d.total_mobile_sales <= 10000000000
+        && d.total_card_sales is number && d.total_card_sales >= 0 && d.total_card_sales <= 10000000000
+        && d.total_bank_sales is number && d.total_bank_sales >= 0 && d.total_bank_sales <= 10000000000
+        && d.total_credit_sales is number && d.total_credit_sales >= 0 && d.total_credit_sales <= 10000000000
+        && d.total_refunds is number && d.total_refunds >= 0 && d.total_refunds <= 10000000000
+        && d.orders_count is number && d.orders_count >= 0 && d.orders_count <= 1000000
+        && d.opened_at is string && d.opened_at.size() <= 40
+        && isOptString(d, 'closed_at', 40)
+        && isOptString(d, 'notes', 300)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidDebtPayment(d) {
+      return d.id is string && isValidId(d.id)
+        && d.customer_id is string && isValidId(d.customer_id)
+        && isOptString(d, 'sale_id', 128)
+        && d.staff_id is string && isValidId(d.staff_id)
+        && d.staff_name is string && d.staff_name.size() > 0 && d.staff_name.size() <= 120
+        && d.amount is number && d.amount > 0 && d.amount <= 10000000000
+        && d.payment_method is string && isValidNonCreditMethod(d.payment_method)
+        && isOptString(d, 'notes', 300)
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidPurchaseOrder(d) {
+      return d.id is string && isValidId(d.id)
+        && d.po_number is string && d.po_number.size() > 0 && d.po_number.size() <= 64
+        && d.supplier_id is string && isValidId(d.supplier_id)
+        && d.product_id is string && isValidId(d.product_id)
+        && d.quantity is number && d.quantity > 0 && d.quantity <= 1000000
+        && d.unit_cost is number && d.unit_cost >= 0 && d.unit_cost <= 1000000000
+        && d.total_cost is number && d.total_cost >= 0 && d.total_cost <= 10000000000
+        && d.status in ['ordered', 'received', 'cancelled']
+        && d.expected_date is string && d.expected_date.size() <= 16
+        && isOptString(d, 'received_at', 40)
+        && d.staff_id is string && isValidId(d.staff_id)
+        && d.staff_name is string && d.staff_name.size() > 0 && d.staff_name.size() <= 120
+        && isOptString(d, 'notes', 300)
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidExpense(d) {
+      return d.id is string && isValidId(d.id)
+        && d.category in ['rent', 'utilities', 'salaries', 'restocking', 'transport', 'miscellaneous']
+        && isOptString(d, 'expense_name', 120)
+        && d.description is string && d.description.size() > 0 && d.description.size() <= 200
+        && d.amount is number && d.amount > 0 && d.amount <= 10000000000
+        && d.payment_method is string && isValidNonCreditMethod(d.payment_method)
+        && isOptString(d, 'recipient_phone', 40)
+        && d.expense_date is string && d.expense_date.size() <= 16
+        && d.staff_id is string && isValidId(d.staff_id)
+        && d.staff_name is string && d.staff_name.size() > 0 && d.staff_name.size() <= 120
+        && isOptString(d, 'notes', 300)
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(d) {
+      return d.id is string && isValidId(d.id)
+        && d.staff_id is string && isValidId(d.staff_id)
+        && d.staff_name is string && d.staff_name.size() > 0 && d.staff_name.size() <= 120
+        && d.action is string && d.action.size() > 0 && d.action.size() <= 64
+        && d.entity_type is string && d.entity_type.size() > 0 && d.entity_type.size() <= 64
+        && d.entity_id is string && d.entity_id.size() > 0 && d.entity_id.size() <= 128
+        && d.details is string && d.details.size() <= 400
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidOnlinePresence(d) {
+      return d.id is string && isValidId(d.id)
+        && d.user_id is string && isValidId(d.user_id)
+        && d.full_name is string && d.full_name.size() > 0 && d.full_name.size() <= 120
+        && d.role is string && isAllowedRole(d.role)
+        && d.module is string && d.module in [
+          'dashboard', 'pos', 'sales', 'orders', 'inventory',
+          'customers', 'expenses', 'purchasing', 'users', 'settings', 'downloads', 'profile', 'members_sms'
+        ]
+        && d.is_online is bool
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidStorefrontInfo(d) {
+      return d.id is string && isValidId(d.id)
+        && d.store_name is string && d.store_name.size() > 0 && d.store_name.size() <= 120
+        && isOptString(d, 'store_tagline', 160)
+        && d.currency_code is string && isValidCurrency(d.currency_code)
+        && isOptString(d, 'phone', 40)
+        && isOptString(d, 'address', 200)
+        && isOptString(d, 'updated_at', 40)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidStorefrontProduct(d) {
+      return d.id is string && isValidId(d.id)
+        && d.sku is string && d.sku.size() > 0 && d.sku.size() <= 64
+        && d.name_en is string && d.name_en.size() > 0 && d.name_en.size() <= 120
+        && d.name_sw is string && d.name_sw.size() > 0 && d.name_sw.size() <= 120
+        && isOptString(d, 'category_id', 128)
+        && isOptString(d, 'category_name_en', 80)
+        && isOptString(d, 'category_name_sw', 80)
+        && d.selling_price is number && d.selling_price >= 0 && d.selling_price <= 1000000000
+        && d.stock_quantity is number && d.stock_quantity >= 0 && d.stock_quantity <= 10000000
+        && d.unit is string && d.unit.size() > 0 && d.unit.size() <= 32
+        && d.is_active is bool
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCustomerAccount(d) {
+      return d.id is string && isValidId(d.id)
+        && d.auth_user_id is string && isValidId(d.auth_user_id)
+        && d.full_name is string && d.full_name.size() > 0 && d.full_name.size() <= 120
+        && d.email is string && d.email.size() > 3 && d.email.size() <= 160
+        && d.phone is string && d.phone.size() > 0 && d.phone.size() <= 40
+        && d.delivery_address is string && d.delivery_address.size() <= 240
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidOrderStatus(s) {
+      return s in ['pending', 'processing', 'in_transit', 'rejected', 'completed'];
+    }
+
+    function isValidCustomerOrder(d) {
+      return d.id is string && isValidId(d.id)
+        && d.order_number is string && d.order_number.size() > 0 && d.order_number.size() <= 64
+        && d.customer_uid is string && isValidId(d.customer_uid)
+        && d.customer_name is string && d.customer_name.size() > 0 && d.customer_name.size() <= 120
+        && d.customer_phone is string && d.customer_phone.size() > 0 && d.customer_phone.size() <= 40
+        && (!('fulfillment_type' in d) || d.fulfillment_type in ['delivery', 'pickup'])
+        && d.delivery_address is string && d.delivery_address.size() > 0 && d.delivery_address.size() <= 240
+        && isOptString(d, 'delivery_notes', 400)
+        && d.items is list && d.items.size() > 0 && d.items.size() <= 50 && d.items[0] is map
+        && d.total_amount is number && d.total_amount > 0 && d.total_amount <= 10000000000
+        && d.currency_code is string && isValidCurrency(d.currency_code)
+        && d.status is string && isValidOrderStatus(d.status)
+        && isOptString(d, 'staff_note', 400)
+        && isOptString(d, 'rejection_reason', 400)
+        && isOptString(d, 'handled_by_uid', 128)
+        && isOptString(d, 'handled_by_name', 120)
+        && isOptString(d, 'received_at', 40)
+        && d.staff_unread is number && d.staff_unread >= 0 && d.staff_unread <= 10000
+        && d.customer_unread is number && d.customer_unread >= 0 && d.customer_unread <= 10000
+        && isOptString(d, 'last_message_at', 40)
+        && isOptString(d, 'last_message_preview', 160)
+        && isOptString(d, 'created_at', 40)
+        && isOptString(d, 'updated_at', 40)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidOrderMessage(d) {
+      return d.id is string && isValidId(d.id)
+        && d.order_id is string && isValidId(d.order_id)
+        && d.sender_uid is string && isValidId(d.sender_uid)
+        && d.sender_name is string && d.sender_name.size() > 0 && d.sender_name.size() <= 120
+        && d.sender_role in ['customer', 'staff']
+        && d.text is string && d.text.size() > 0 && d.text.size() <= 1000
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidStaffDirectoryMember(d) {
+      return d.id is string && isValidId(d.id)
+        && d.full_name is string && d.full_name.size() > 0 && d.full_name.size() <= 120
+        && d.role is string && isAllowedRole(d.role)
+        && isOptString(d, 'avatar_url', 200000)
+        && d.is_active is bool
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidMemberSmsThread(d) {
+      return d.id is string && isValidId(d.id)
+        && d.participants is list && d.participants.size() == 2
+        && d.uid_low is string && isValidId(d.uid_low)
+        && d.uid_high is string && isValidId(d.uid_high)
+        && d.uid_low < d.uid_high
+        && d.id == (d.uid_low + '__' + d.uid_high)
+        && d.participants[0] == d.uid_low
+        && d.participants[1] == d.uid_high
+        && d.unread_low is number && d.unread_low >= 0 && d.unread_low <= 10000
+        && d.unread_high is number && d.unread_high >= 0 && d.unread_high <= 10000
+        && d.last_sender_uid is string && isValidId(d.last_sender_uid)
+        && d.last_message_type in ['text', 'voice']
+        && isOptString(d, 'last_message_preview', 160)
+        && isOptString(d, 'last_message_at', 40)
+        && isOptString(d, 'created_at', 40)
+        && isOptString(d, 'updated_at', 40)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidMemberSmsMessage(d) {
+      return d.id is string && isValidId(d.id)
+        && d.thread_id is string && isValidId(d.thread_id)
+        && d.participants is list && d.participants.size() == 2
+        && d.participants[0] is string && isValidId(d.participants[0])
+        && d.participants[1] is string && isValidId(d.participants[1])
+        && d.participants[0] < d.participants[1]
+        && d.thread_id == (d.participants[0] + '__' + d.participants[1])
+        && d.sender_uid is string && isValidId(d.sender_uid)
+        && d.sender_name is string && d.sender_name.size() > 0 && d.sender_name.size() <= 120
+        && d.sender_role is string && isAllowedRole(d.sender_role)
+        && isOptString(d, 'sender_avatar_url', 200000)
+        && d.recipient_uid is string && isValidId(d.recipient_uid)
+        && d.recipient_uid != d.sender_uid
+        && d.sender_uid in d.participants
+        && d.recipient_uid in d.participants
+        && d.message_type in ['text', 'voice']
+        && (
+          (d.message_type == 'text'
+            && d.text is string && d.text.size() > 0 && d.text.size() <= 1000
+            && d.voice_data_url is string && d.voice_data_url.size() == 0
+            && d.voice_duration_sec == 0)
+          || (d.message_type == 'voice'
+            && d.text is string && d.text.size() == 0
+            && d.voice_data_url is string && d.voice_data_url.size() > 20 && d.voice_data_url.size() <= 450000
+            && d.voice_data_url.matches('^data:audio/.*')
+            && d.voice_duration_sec is number && d.voice_duration_sec >= 1 && d.voice_duration_sec <= 120)
+        )
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. Store Settings
+    // -------------------------------------------------------------------------
+    match /store_settings/{settingId} {
+      allow get: if isVerified() && isValidId(settingId) && isActiveStaff();
+      allow list: if isVerified() && isActiveStaff() && request.query.limit <= 100;
+
+      allow create: if isVerified()
+        && isValidId(settingId)
+        && incoming().id == settingId
+        && isValidStoreSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['id', 'store_name', 'currency_code', 'tax_rate', 'tax_enabled', 'updatedAt'])
+        && incoming().keys().hasOnly([
+          'id', 'store_name', 'store_tagline', 'currency_code', 'tax_rate', 'tax_enabled',
+          'tax_inclusive', 'idle_lock_minutes', 'receipt_header', 'receipt_footer_en',
+          'receipt_footer_sw', 'address', 'phone', 'tin_number', 'role_permissions',
+          'updated_at', 'updatedAt'
+        ])
+        && (isAdmin() || hasPerm('settings.manage'));
+
+      allow update: if isVerified()
+        && isValidId(settingId)
+        && isValidStoreSettings(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'store_name', 'store_tagline', 'currency_code', 'tax_rate', 'tax_enabled',
+            'tax_inclusive', 'idle_lock_minutes', 'receipt_header', 'receipt_footer_en',
+            'receipt_footer_sw', 'address', 'phone', 'tin_number', 'role_permissions',
+            'updated_at', 'updatedAt'
+          ]))
+          || (hasPerm('settings.manage') && incoming().diff(existing()).affectedKeys().hasOnly([
+            'store_name', 'store_tagline', 'currency_code', 'tax_rate', 'tax_enabled',
+            'tax_inclusive', 'idle_lock_minutes', 'receipt_header', 'receipt_footer_en',
+            'receipt_footer_sw', 'address', 'phone', 'tin_number', 'updated_at', 'updatedAt'
+          ]))
+          || (hasPerm('roles.manage') && incoming().diff(existing()).affectedKeys().hasOnly([
+            'role_permissions', 'updated_at', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Staff Users (PII Isolated, Zero Self-Assigned Role Escalation)
+    // -------------------------------------------------------------------------
+    match /staff_users/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin() || hasPerm('users.manage'));
+      allow list: if isVerified() && (isAdmin() || hasPerm('users.manage') || resource.data.auth_user_id == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(uid)
+        && incoming().id == uid
+        && incoming().auth_user_id == uid
+        && isValidStaffUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'auth_user_id', 'full_name', 'email', 'role', 'permissions',
+          'phone', 'is_active', 'is_protected', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'auth_user_id', 'full_name', 'email', 'role', 'permissions',
+          'phone', 'is_active', 'is_protected', 'last_login_at', 'created_at',
+          'createdAt', 'updatedAt'
+        ])
+        && (
+          // Bootstrapped Super Admin self-registration (Email/Password sign-in only)
+          (request.auth.uid == uid
+            && isBootstrapAdmin()
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && incoming().role == 'admin'
+            && incoming().is_active == true
+            && incoming().is_protected == true)
+          // Admin / users.manage directly registering a new staff account with exact email & password
+          || ((isAdmin() || hasPerm('users.manage'))
+            && incoming().is_protected == false
+            && request.auth.uid != uid)
+          // Pre-registered Staff claiming their exact Admin-issued invite
+          || (request.auth.uid == uid
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && incoming().is_protected == false
+            && exists(/databases/$(database)/documents/staff_invites/$(emailKey(request.auth.token.email)))
+            && get(/databases/$(database)/documents/staff_invites/$(emailKey(request.auth.token.email))).data.is_active == true
+            && incoming().role == get(/databases/$(database)/documents/staff_invites/$(emailKey(request.auth.token.email))).data.role
+            && incoming().permissions == get(/databases/$(database)/documents/staff_invites/$(emailKey(request.auth.token.email))).data.permissions
+            && incoming().is_active == get(/databases/$(database)/documents/staff_invites/$(emailKey(request.auth.token.email))).data.is_active)
+        );
+
+      allow update: if isVerified()
+        && isValidId(uid)
+        && isValidStaffUser(incoming())
+        && incoming().id == existing().id
+        && incoming().auth_user_id == existing().auth_user_id
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin / users.manage (cannot deactivate or demote protected admin)
+          ((isAdmin() || hasPerm('users.manage'))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'full_name', 'phone', 'role', 'permissions', 'is_active', 'last_login_at', 'updatedAt'
+            ])
+            && (!existing().is_protected || (incoming().role == 'admin' && incoming().is_active == true))
+            && (request.auth.uid != uid || incoming().is_active == true))
+          // Tier 2: Owner updates own personal profile fields only (never role/permissions/status/email)
+          || (request.auth.uid == uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'full_name', 'phone', 'sex', 'age', 'date_of_birth', 'avatar_url',
+              'address', 'bio', 'emergency_contact', 'last_login_at', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isVerified()
+        && isValidId(uid)
+        && (isAdmin() || hasPerm('users.manage'))
+        && !existing().is_protected
+        && request.auth.uid != uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Staff Invites (Closed-Registration Allowlist)
+    // -------------------------------------------------------------------------
+    match /staff_invites/{inviteId} {
+      allow get: if isVerified()
+        && isValidId(inviteId)
+        && (isAdmin() || hasPerm('users.manage') || inviteId == emailKey(request.auth.token.email));
+
+      allow list: if isVerified()
+        && (isAdmin() || hasPerm('users.manage') || resource.data.email == request.auth.token.email);
+
+      allow create: if isVerified()
+        && isValidId(inviteId)
+        && incoming().id == inviteId
+        && isValidStaffInvite(incoming())
+        && inviteId == emailKey(incoming().email)
+        && incoming().created_by == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'full_name', 'email', 'phone', 'role', 'permissions',
+          'is_active', 'created_by', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'full_name', 'email', 'phone', 'role', 'permissions',
+          'is_active', 'created_by', 'created_at', 'createdAt', 'updatedAt'
+        ])
+        && (isAdmin() || hasPerm('users.manage'));
+
+      allow update: if isVerified()
+        && isValidId(inviteId)
+        && isValidStaffInvite(incoming())
+        && incoming().id == existing().id
+        && incoming().email == existing().email
+        && incoming().created_by == existing().created_by
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'full_name', 'phone', 'role', 'permissions', 'is_active', 'updatedAt'
+        ])
+        && (isAdmin() || hasPerm('users.manage'));
+
+      allow delete: if isVerified() && isValidId(inviteId) && (isAdmin() || hasPerm('users.manage'));
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Categories
+    // -------------------------------------------------------------------------
+    match /categories/{categoryId} {
+      allow get: if isVerified() && isValidId(categoryId) && isActiveStaff();
+      allow list: if isVerified() && isActiveStaff() && request.query.limit <= 500;
+
+      allow create: if isVerified()
+        && isValidId(categoryId)
+        && incoming().id == categoryId
+        && isValidCategory(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['id', 'name_en', 'name_sw', 'slug', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'name_en', 'name_sw', 'slug', 'created_at', 'createdAt', 'updatedAt'])
+        && (isAdmin() || hasPerm('inventory.create') || hasPerm('inventory.edit'));
+
+      allow update: if isVerified()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name_en', 'name_sw', 'slug', 'updatedAt'])
+        && (isAdmin() || hasPerm('inventory.create') || hasPerm('inventory.edit'));
+
+      allow delete: if isVerified() && isValidId(categoryId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Suppliers (PII restricted to inventory/purchasing/admin)
+    // -------------------------------------------------------------------------
+    match /suppliers/{supplierId} {
+      allow get: if isVerified() && isValidId(supplierId) && (
+        isAdmin() || hasPerm('inventory.view') || hasPerm('inventory.create') || hasPerm('inventory.edit') || hasPerm('purchasing.manage')
+      );
+      allow list: if isVerified() && request.query.limit <= 500 && (
+        isAdmin() || hasPerm('inventory.view') || hasPerm('inventory.create') || hasPerm('inventory.edit') || hasPerm('purchasing.manage')
+      );
+
+      allow create: if isVerified()
+        && isValidId(supplierId)
+        && incoming().id == supplierId
+        && isValidSupplier(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['id', 'name', 'contact_person', 'phone', 'email', 'address', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'name', 'contact_person', 'phone', 'email', 'address', 'created_at', 'createdAt', 'updatedAt'])
+        && (isAdmin() || hasPerm('inventory.create') || hasPerm('inventory.edit') || hasPerm('purchasing.manage'));
+
+      allow update: if isVerified()
+        && isValidId(supplierId)
+        && isValidSupplier(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'contact_person', 'phone', 'email', 'address', 'updatedAt'])
+        && (isAdmin() || hasPerm('inventory.create') || hasPerm('inventory.edit') || hasPerm('purchasing.manage'));
+
+      allow delete: if isVerified() && isValidId(supplierId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Products
+    // -------------------------------------------------------------------------
+    match /products/{productId} {
+      allow get: if isVerified() && isValidId(productId) && isActiveStaff();
+      allow list: if isVerified() && isActiveStaff() && request.query.limit <= 500;
+
+      allow create: if isVerified()
+        && isValidId(productId)
+        && incoming().id == productId
+        && isValidProduct(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'sku', 'name_en', 'name_sw', 'buying_price', 'selling_price',
+          'stock_quantity', 'reorder_level', 'unit', 'is_active', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'sku', 'barcode', 'name_en', 'name_sw', 'category_id', 'supplier_id',
+          'buying_price', 'selling_price', 'stock_quantity', 'reorder_level', 'unit',
+          'batch_number', 'expiry_date', 'is_active', 'created_at', 'createdAt', 'updatedAt'
+        ])
+        && (isAdmin() || hasPerm('inventory.create'));
+
+      allow update: if isVerified()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Inventory Manager / Admin
+          ((isAdmin() || hasPerm('inventory.edit'))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'sku', 'barcode', 'name_en', 'name_sw', 'category_id', 'supplier_id',
+              'buying_price', 'selling_price', 'stock_quantity', 'reorder_level', 'unit',
+              'batch_number', 'expiry_date', 'is_active', 'updatedAt'
+            ]))
+          // Tier 2a: Cashier stock deduction only (monotonic decrease on sale)
+          || (hasPerm('pos.sell')
+            && incoming().stock_quantity <= existing().stock_quantity
+            && incoming().diff(existing()).affectedKeys().hasOnly(['stock_quantity', 'updatedAt']))
+          // Tier 2b: Refund restock or Purchasing PO receipt (stock quantity only)
+          || ((hasPerm('pos.void') || hasPerm('purchasing.manage'))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['stock_quantity', 'updatedAt']))
+        );
+
+      allow delete: if isVerified() && isValidId(productId) && (isAdmin() || hasPerm('inventory.edit'));
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Customers (PII isolated to sales/credit/finance/admin)
+    // -------------------------------------------------------------------------
+    match /customers/{customerId} {
+      allow get: if isVerified() && isValidId(customerId) && (
+        isAdmin() || hasPerm('customers.manage') || hasPerm('pos.sell') || hasPerm('sales.view') || hasPerm('finance.reports')
+      );
+      allow list: if isVerified() && request.query.limit <= 500 && (
+        isAdmin() || hasPerm('customers.manage') || hasPerm('pos.sell') || hasPerm('sales.view') || hasPerm('finance.reports')
+      );
+
+      allow create: if isVerified()
+        && isValidId(customerId)
+        && incoming().id == customerId
+        && isValidCustomer(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['id', 'full_name', 'phone', 'credit_limit', 'current_debt', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly([
+          'id', 'full_name', 'phone', 'email', 'address', 'credit_limit', 'current_debt',
+          'created_at', 'createdAt', 'updatedAt'
+        ])
+        && (isAdmin() || hasPerm('customers.manage'));
+
+      allow update: if isVerified()
+        && isValidId(customerId)
+        && isValidCustomer(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          ((isAdmin() || hasPerm('customers.manage'))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'full_name', 'phone', 'email', 'address', 'credit_limit', 'current_debt', 'updatedAt'
+            ]))
+          || (hasPerm('pos.sell')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['current_debt', 'updatedAt'])
+            && incoming().current_debt >= existing().current_debt
+            && (existing().credit_limit == 0 || incoming().current_debt <= existing().credit_limit + 0.01))
+        );
+
+      allow delete: if isVerified() && isValidId(customerId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. Sales (Immutable ledger except monotonic refund status updates)
+    // -------------------------------------------------------------------------
+    match /sales/{saleId} {
+      allow get: if isVerified() && isValidId(saleId) && (
+        isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('finance.view_profit') || existing().staff_id == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('finance.view_profit') || resource.data.staff_id == request.auth.uid
+      );
+
+      allow create: if isVerified()
+        && isValidId(saleId)
+        && incoming().id == saleId
+        && isValidSale(incoming())
+        && incoming().staff_id == request.auth.uid
+        && incoming().refunded_amount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'receipt_number', 'staff_id', 'staff_name', 'subtotal', 'discount_amount',
+          'tax_amount', 'total_amount', 'amount_paid', 'balance_due', 'refunded_amount',
+          'payment_method', 'payment_status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'receipt_number', 'customer_id', 'staff_id', 'staff_name', 'cash_shift_id',
+          'subtotal', 'discount_amount', 'tax_amount', 'total_amount', 'amount_paid',
+          'balance_due', 'refunded_amount', 'payment_method', 'payment_status', 'notes',
+          'created_at', 'createdAt', 'updatedAt'
+        ])
+        && (isAdmin() || hasPerm('pos.sell'));
+
+      allow update: if isVerified()
+        && isValidId(saleId)
+        && isValidSale(incoming())
+        && incoming().id == existing().id
+        && incoming().staff_id == existing().staff_id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().payment_status != 'refunded' || isAdmin())
+        && (incoming().refunded_amount >= existing().refunded_amount || isAdmin())
+        && (isAdmin() || hasPerm('pos.void'))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['refunded_amount', 'payment_status', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. Sale Items (Atomic existsAfter check against parent Sale)
+    // -------------------------------------------------------------------------
+    match /sale_items/{itemId} {
+      allow get: if isVerified() && isValidId(itemId) && (
+        isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('finance.view_profit') || existing().staff_id == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('finance.view_profit') || resource.data.staff_id == request.auth.uid
+      );
+
+      allow create: if isVerified()
+        && isValidId(itemId)
+        && incoming().id == itemId
+        && isValidSaleItem(incoming())
+        && incoming().staff_id == request.auth.uid
+        && incoming().returned_quantity == 0
+        && incoming().createdAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'sale_id', 'product_id', 'staff_id', 'product_name_en', 'product_name_sw',
+          'sku', 'quantity', 'returned_quantity', 'unit_price', 'discount_amount', 'line_total', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'sale_id', 'product_id', 'staff_id', 'product_name_en', 'product_name_sw',
+          'sku', 'quantity', 'returned_quantity', 'unit_price', 'discount_amount', 'line_total', 'createdAt'
+        ])
+        && (isAdmin() || hasPerm('pos.sell'))
+        && existsAfter(/databases/$(database)/documents/sales/$(incoming().sale_id));
+
+      allow update: if isVerified()
+        && isValidId(itemId)
+        && isValidSaleItem(incoming())
+        && incoming().id == existing().id
+        && incoming().sale_id == existing().sale_id
+        && incoming().createdAt == existing().createdAt
+        && (incoming().returned_quantity >= existing().returned_quantity || isAdmin())
+        && (isAdmin() || hasPerm('pos.void'))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['returned_quantity']);
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. Sale Returns (Append-only)
+    // -------------------------------------------------------------------------
+    match /sale_returns/{returnId} {
+      allow get: if isVerified() && isValidId(returnId) && (
+        isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('pos.void') || existing().staff_id == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('pos.void') || resource.data.staff_id == request.auth.uid
+      );
+
+      allow create: if isVerified()
+        && isValidId(returnId)
+        && incoming().id == returnId
+        && isValidSaleReturn(incoming())
+        && incoming().staff_id == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'return_number', 'sale_id', 'receipt_number', 'staff_id', 'staff_name',
+          'reason', 'total_refund', 'restock_items', 'items', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'return_number', 'sale_id', 'receipt_number', 'staff_id', 'staff_name',
+          'reason', 'notes', 'total_refund', 'restock_items', 'items', 'created_at', 'createdAt'
+        ])
+        && (isAdmin() || hasPerm('pos.void'))
+        && exists(/databases/$(database)/documents/sales/$(incoming().sale_id));
+
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 11. Cash Shifts & Z-Report
+    // -------------------------------------------------------------------------
+    match /cash_shifts/{shiftId} {
+      allow get: if isVerified() && isValidId(shiftId) && (
+        isAdmin() || hasPerm('finance.reports') || hasPerm('finance.view_profit') || hasPerm('sales.view') || existing().staff_id == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isAdmin() || hasPerm('finance.reports') || hasPerm('finance.view_profit') || hasPerm('sales.view') || resource.data.staff_id == request.auth.uid
+      );
+
+      allow create: if isVerified()
+        && isValidId(shiftId)
+        && incoming().id == shiftId
+        && isValidCashShift(incoming())
+        && incoming().staff_id == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'shift_number', 'staff_id', 'staff_name', 'status', 'opening_float',
+          'expected_cash', 'total_cash_sales', 'total_mobile_sales', 'total_card_sales',
+          'total_bank_sales', 'total_credit_sales', 'total_refunds', 'orders_count',
+          'opened_at', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'shift_number', 'staff_id', 'staff_name', 'status', 'opening_float',
+          'closing_cash_counted', 'expected_cash', 'variance', 'total_cash_sales',
+          'total_mobile_sales', 'total_card_sales', 'total_bank_sales', 'total_credit_sales',
+          'total_refunds', 'orders_count', 'opened_at', 'closed_at', 'notes',
+          'createdAt', 'updatedAt'
+        ])
+        && (isAdmin() || hasPerm('pos.sell'));
+
+      allow update: if isVerified()
+        && isValidId(shiftId)
+        && isValidCashShift(incoming())
+        && incoming().id == existing().id
+        && incoming().staff_id == existing().staff_id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().status == 'open' || isAdmin())
+        && (
+          // Action: Update live X-Report totals during sale or refund
+          ((isAdmin() || hasPerm('pos.sell') || hasPerm('pos.void'))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'expected_cash', 'total_cash_sales', 'total_mobile_sales', 'total_card_sales',
+              'total_bank_sales', 'total_credit_sales', 'total_refunds', 'orders_count', 'updatedAt'
+            ]))
+          // Action: Close shift and write Z-Report
+          || ((isAdmin() || existing().staff_id == request.auth.uid)
+            && incoming().status == 'closed'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'closing_cash_counted', 'expected_cash', 'variance', 'closed_at', 'notes', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 12. Debt Payments (Append-only)
+    // -------------------------------------------------------------------------
+    match /debt_payments/{paymentId} {
+      allow get: if isVerified() && isValidId(paymentId) && (
+        isAdmin() || hasPerm('customers.manage') || hasPerm('finance.reports') || existing().staff_id == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isAdmin() || hasPerm('customers.manage') || hasPerm('finance.reports') || resource.data.staff_id == request.auth.uid
+      );
+
+      allow create: if isVerified()
+        && isValidId(paymentId)
+        && incoming().id == paymentId
+        && isValidDebtPayment(incoming())
+        && incoming().staff_id == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'customer_id', 'staff_id', 'staff_name', 'amount', 'payment_method', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'customer_id', 'sale_id', 'staff_id', 'staff_name', 'amount', 'payment_method',
+          'notes', 'created_at', 'createdAt'
+        ])
+        && (isAdmin() || hasPerm('customers.manage'))
+        && exists(/databases/$(database)/documents/customers/$(incoming().customer_id));
+
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 13. Purchase Orders (Terminal state locking)
+    // -------------------------------------------------------------------------
+    match /purchase_orders/{poId} {
+      allow get: if isVerified() && isValidId(poId) && (
+        isAdmin() || hasPerm('purchasing.manage') || hasPerm('finance.reports')
+      );
+      allow list: if isVerified() && request.query.limit <= 500 && (
+        isAdmin() || hasPerm('purchasing.manage') || hasPerm('finance.reports')
+      );
+
+      allow create: if isVerified()
+        && isValidId(poId)
+        && incoming().id == poId
+        && isValidPurchaseOrder(incoming())
+        && incoming().staff_id == request.auth.uid
+        && incoming().status == 'ordered'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'po_number', 'supplier_id', 'product_id', 'quantity', 'unit_cost',
+          'total_cost', 'status', 'expected_date', 'staff_id', 'staff_name', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'po_number', 'supplier_id', 'product_id', 'quantity', 'unit_cost',
+          'total_cost', 'status', 'expected_date', 'received_at', 'staff_id', 'staff_name',
+          'notes', 'created_at', 'createdAt', 'updatedAt'
+        ])
+        && (isAdmin() || hasPerm('purchasing.manage'))
+        && exists(/databases/$(database)/documents/suppliers/$(incoming().supplier_id))
+        && exists(/databases/$(database)/documents/products/$(incoming().product_id));
+
+      allow update: if isVerified()
+        && isValidId(poId)
+        && isValidPurchaseOrder(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().status == 'ordered' || isAdmin())
+        && (isAdmin() || hasPerm('purchasing.manage'))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'received_at', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 14. Expenses
+    // -------------------------------------------------------------------------
+    match /expenses/{expenseId} {
+      allow get: if isVerified() && isValidId(expenseId) && (
+        isAdmin() || hasPerm('expenses.view_all') || hasPerm('finance.view_profit') || hasPerm('finance.reports') || existing().staff_id == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isAdmin() || hasPerm('expenses.view_all') || hasPerm('finance.view_profit') || hasPerm('finance.reports') || resource.data.staff_id == request.auth.uid
+      );
+
+      allow create: if isVerified()
+        && isValidId(expenseId)
+        && incoming().id == expenseId
+        && isValidExpense(incoming())
+        && incoming().staff_id == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'category', 'description', 'amount', 'payment_method',
+          'expense_date', 'staff_id', 'staff_name', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'category', 'expense_name', 'description', 'amount', 'payment_method',
+          'recipient_phone', 'expense_date', 'staff_id', 'staff_name', 'notes', 'created_at',
+          'createdAt', 'updatedAt'
+        ])
+        && (isAdmin() || hasPerm('expenses.create'));
+
+      allow update: if isVerified()
+        && isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().id == existing().id
+        && incoming().staff_id == existing().staff_id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || hasPerm('expenses.view_all'))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'category', 'expense_name', 'description', 'amount', 'payment_method',
+          'recipient_phone', 'expense_date', 'notes', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified() && isValidId(expenseId) && (isAdmin() || hasPerm('expenses.view_all'));
+    }
+
+    // -------------------------------------------------------------------------
+    // 15. Audit Logs (Append-Only)
+    // -------------------------------------------------------------------------
+    match /audit_logs/{logId} {
+      allow get: if isVerified() && isValidId(logId) && (isAdmin() || hasPerm('audit.view'));
+      allow list: if isVerified() && request.query.limit <= 500 && (isAdmin() || hasPerm('audit.view'));
+
+      allow create: if isVerified()
+        && isValidId(logId)
+        && incoming().id == logId
+        && isValidAuditLog(incoming())
+        && incoming().staff_id == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'staff_id', 'staff_name', 'action', 'entity_type', 'entity_id', 'details', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'staff_id', 'staff_name', 'action', 'entity_type', 'entity_id', 'details', 'created_at', 'createdAt'
+        ])
+        && isActiveStaff();
+
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 16. Online Presence (No PII; own-session writes only)
+    // -------------------------------------------------------------------------
+    match /online_presence/{sessionId} {
+      allow get: if isVerified() && isValidId(sessionId) && isActiveStaff();
+      allow list: if isVerified() && isActiveStaff() && request.query.limit <= 100;
+
+      allow create: if isVerified()
+        && isValidId(sessionId)
+        && incoming().id == sessionId
+        && isActiveStaff()
+        && isValidOnlinePresence(incoming())
+        && incoming().user_id == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'user_id', 'full_name', 'role', 'module', 'is_online', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'user_id', 'full_name', 'role', 'module', 'is_online', 'updatedAt'
+        ])
+        && (isAdmin() || (hasStaffDoc() && incoming().role == get(staffPath()).data.role));
+
+      allow update: if isVerified()
+        && isValidId(sessionId)
+        && isActiveStaff()
+        && isValidOnlinePresence(incoming())
+        && incoming().id == existing().id
+        && incoming().user_id == existing().user_id
+        && existing().user_id == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (hasStaffDoc() && incoming().role == get(staffPath()).data.role))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'full_name', 'role', 'module', 'is_online', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified()
+        && isValidId(sessionId)
+        && (existing().user_id == request.auth.uid || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // 17. Public-Safe Storefront Info (Welcome Screen & Customer Portal)
+    // -------------------------------------------------------------------------
+    match /storefront_info/{infoId} {
+      allow get: if infoId == 'main';
+      allow list: if request.query.limit <= 10;
+
+      allow create: if isVerified()
+        && infoId == 'main'
+        && incoming().id == 'main'
+        && isValidStorefrontInfo(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['id', 'store_name', 'currency_code', 'updatedAt'])
+        && incoming().keys().hasOnly([
+          'id', 'store_name', 'store_tagline', 'currency_code',
+          'phone', 'address', 'updated_at', 'updatedAt'
+        ])
+        && (isAdmin() || hasPerm('settings.manage'));
+
+      allow update: if isVerified()
+        && infoId == 'main'
+        && incoming().id == 'main'
+        && isValidStorefrontInfo(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'store_name', 'store_tagline', 'currency_code',
+          'phone', 'address', 'updated_at', 'updatedAt'
+        ])
+        && (isAdmin() || hasPerm('settings.manage'));
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 18. Public-Safe Storefront Products (NO buying_price, supplier, or batch)
+    // -------------------------------------------------------------------------
+    match /storefront_products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if request.query.limit <= 500;
+
+      allow create: if isVerified()
+        && isValidId(productId)
+        && incoming().id == productId
+        && isValidStorefrontProduct(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'sku', 'name_en', 'name_sw', 'selling_price',
+          'stock_quantity', 'unit', 'is_active', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'sku', 'name_en', 'name_sw', 'category_id',
+          'category_name_en', 'category_name_sw', 'selling_price',
+          'stock_quantity', 'unit', 'is_active', 'updatedAt'
+        ])
+        && (isAdmin() || hasPerm('inventory.create') || hasPerm('inventory.edit'));
+
+      allow update: if isVerified()
+        && isValidId(productId)
+        && incoming().id == existing().id
+        && isValidStorefrontProduct(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          ((isAdmin() || hasPerm('inventory.create') || hasPerm('inventory.edit'))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'sku', 'name_en', 'name_sw', 'category_id',
+              'category_name_en', 'category_name_sw', 'selling_price',
+              'stock_quantity', 'unit', 'is_active', 'updatedAt'
+            ]))
+          || ((hasPerm('pos.sell') || hasPerm('pos.void') || hasPerm('purchasing.manage'))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['stock_quantity', 'updatedAt']))
+        );
+
+      allow delete: if isVerified()
+        && isValidId(productId)
+        && (isAdmin() || hasPerm('inventory.edit'));
+    }
+
+    // -------------------------------------------------------------------------
+    // 19. Customer Accounts (Isolated from staff_users — zero staff privilege)
+    // -------------------------------------------------------------------------
+    match /customer_accounts/{uid} {
+      allow get: if isVerified()
+        && isValidId(uid)
+        && (request.auth.uid == uid || isAdmin() || hasPerm('orders.manage') || hasPerm('customers.chat'));
+      allow list: if isVerified()
+        && request.query.limit <= 200
+        && (isAdmin() || hasPerm('orders.manage') || hasPerm('customers.chat'));
+
+      allow create: if isVerified()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && incoming().id == uid
+        && incoming().auth_user_id == uid
+        && incoming().email.lower() == request.auth.token.email.lower()
+        && isValidCustomerAccount(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'auth_user_id', 'full_name', 'email', 'phone',
+          'delivery_address', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'auth_user_id', 'full_name', 'email', 'phone',
+          'delivery_address', 'created_at', 'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isVerified()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && incoming().id == existing().id
+        && incoming().auth_user_id == existing().auth_user_id
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && isValidCustomerAccount(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'full_name', 'phone', 'delivery_address', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified() && isValidId(uid) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // 20. Customer Orders & Real-Time Status / Chat Counters
+    // -------------------------------------------------------------------------
+    match /customer_orders/{orderId} {
+      allow get: if isVerified()
+        && isValidId(orderId)
+        && (
+          existing().customer_uid == request.auth.uid
+          || isAdmin()
+          || hasPerm('orders.manage')
+          || hasPerm('customers.chat')
+        );
+      allow list: if isVerified()
+        && request.query.limit <= 200
+        && (
+          isAdmin()
+          || hasPerm('orders.manage')
+          || hasPerm('customers.chat')
+          || resource.data.customer_uid == request.auth.uid
+        );
+
+      allow create: if isVerified()
+        && isValidId(orderId)
+        && incoming().id == orderId
+        && isValidCustomerOrder(incoming())
+        && incoming().customer_uid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().staff_unread == 0
+        && incoming().customer_unread == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'order_number', 'customer_uid', 'customer_name', 'customer_phone',
+          'delivery_address', 'items', 'total_amount', 'currency_code', 'status',
+          'staff_unread', 'customer_unread', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'order_number', 'customer_uid', 'customer_name', 'customer_phone',
+          'fulfillment_type', 'delivery_address', 'delivery_notes', 'items', 'total_amount', 'currency_code',
+          'status', 'staff_note', 'rejection_reason', 'handled_by_uid', 'handled_by_name',
+          'received_at', 'staff_unread', 'customer_unread', 'last_message_at',
+          'last_message_preview', 'created_at', 'updated_at', 'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isVerified()
+        && isValidId(orderId)
+        && isValidCustomerOrder(incoming())
+        && incoming().id == existing().id
+        && incoming().customer_uid == existing().customer_uid
+        && incoming().order_number == existing().order_number
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Customer confirms order received
+          (existing().customer_uid == request.auth.uid
+            && existing().status in ['processing', 'in_transit']
+            && incoming().status == 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'received_at', 'updated_at', 'updatedAt'
+            ]))
+          // Customer updates chat metadata when sending/reading messages
+          || (existing().customer_uid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'staff_unread', 'customer_unread', 'last_message_at',
+              'last_message_preview', 'updated_at', 'updatedAt'
+            ]))
+          // Staff managing order workflow
+          || ((isAdmin() || hasPerm('orders.manage'))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'staff_note', 'rejection_reason', 'handled_by_uid',
+              'handled_by_name', 'received_at', 'updated_at', 'updatedAt'
+            ]))
+          // Staff with chat permission updating unread/last-message metadata
+          || ((isAdmin() || hasPerm('customers.chat'))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'staff_unread', 'customer_unread', 'last_message_at',
+              'last_message_preview', 'updated_at', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if false;
+
+      // Subcollection: Real-Time Order Chat Messages (append-only)
+      match /messages/{msgId} {
+        allow get: if isVerified()
+          && isValidId(orderId)
+          && isValidId(msgId)
+          && (
+            get(/databases/$(database)/documents/customer_orders/$(orderId)).data.customer_uid == request.auth.uid
+            || isAdmin()
+            || hasPerm('customers.chat')
+          );
+        allow list: if isVerified()
+          && isValidId(orderId)
+          && request.query.limit <= 200
+          && (
+            get(/databases/$(database)/documents/customer_orders/$(orderId)).data.customer_uid == request.auth.uid
+            || isAdmin()
+            || hasPerm('customers.chat')
+          );
+
+        allow create: if isVerified()
+          && isValidId(orderId)
+          && isValidId(msgId)
+          && incoming().id == msgId
+          && incoming().order_id == orderId
+          && incoming().sender_uid == request.auth.uid
+          && isValidOrderMessage(incoming())
+          && incoming().createdAt == request.time
+          && incoming().keys().hasAll([
+            'id', 'order_id', 'sender_uid', 'sender_name', 'sender_role', 'text', 'createdAt'
+          ])
+          && incoming().keys().hasOnly([
+            'id', 'order_id', 'sender_uid', 'sender_name', 'sender_role', 'text', 'created_at', 'createdAt'
+          ])
+          && (
+            (incoming().sender_role == 'customer'
+              && get(/databases/$(database)/documents/customer_orders/$(orderId)).data.customer_uid == request.auth.uid)
+            || (incoming().sender_role == 'staff'
+              && (isAdmin() || hasPerm('customers.chat')))
+          );
+
+        allow update, delete: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 21. PII-Free Staff Directory (Visible to all active staff for Members SMS)
+    // -------------------------------------------------------------------------
+    match /staff_directory/{uid} {
+      allow get: if isVerified() && isValidId(uid) && isActiveStaff();
+      allow list: if isVerified() && isActiveStaff() && request.query.limit <= 200;
+
+      allow create: if isVerified()
+        && isValidId(uid)
+        && isActiveStaff()
+        && incoming().id == uid
+        && isValidStaffDirectoryMember(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['id', 'full_name', 'role', 'is_active', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'full_name', 'role', 'avatar_url', 'is_active', 'updatedAt'])
+        && (
+          isAdmin()
+          || hasPerm('users.manage')
+          || (request.auth.uid == uid && hasStaffDoc() && incoming().role == get(staffPath()).data.role)
+        );
+
+      allow update: if isVerified()
+        && isValidId(uid)
+        && isActiveStaff()
+        && incoming().id == existing().id
+        && isValidStaffDirectoryMember(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'full_name', 'role', 'avatar_url', 'is_active', 'updatedAt'
+        ])
+        && (
+          isAdmin()
+          || hasPerm('users.manage')
+          || (request.auth.uid == uid && hasStaffDoc() && incoming().role == get(staffPath()).data.role)
+        );
+
+      allow delete: if isVerified() && isValidId(uid) && (isAdmin() || hasPerm('users.manage'));
+    }
+
+    // -------------------------------------------------------------------------
+    // 22. Members SMS (1-to-1 Staff Direct SMS & Voice Notes Only)
+    // -------------------------------------------------------------------------
+    match /member_sms_threads/{threadId} {
+      allow get: if isVerified()
+        && isValidId(threadId)
+        && isActiveStaff()
+        && (resource == null || (request.auth.uid in resource.data.participants));
+      allow list: if isVerified()
+        && isActiveStaff()
+        && request.query.limit <= 200
+        && (request.auth.uid in resource.data.participants);
+
+      allow create: if isVerified()
+        && isValidId(threadId)
+        && isActiveStaff()
+        && incoming().id == threadId
+        && isValidMemberSmsThread(incoming())
+        && (request.auth.uid in incoming().participants)
+        && incoming().last_sender_uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'participants', 'uid_low', 'uid_high', 'unread_low', 'unread_high',
+          'last_sender_uid', 'last_message_type', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'participants', 'uid_low', 'uid_high', 'unread_low', 'unread_high',
+          'last_sender_uid', 'last_message_type', 'last_message_preview', 'last_message_at',
+          'created_at', 'updated_at', 'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isVerified()
+        && isValidId(threadId)
+        && isActiveStaff()
+        && (request.auth.uid in existing().participants)
+        && isValidMemberSmsThread(incoming())
+        && incoming().id == existing().id
+        && incoming().participants == existing().participants
+        && incoming().uid_low == existing().uid_low
+        && incoming().uid_high == existing().uid_high
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'unread_low', 'unread_high', 'last_sender_uid', 'last_message_type',
+          'last_message_preview', 'last_message_at', 'updated_at', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      match /messages/{msgId} {
+        allow get: if isVerified()
+          && isValidId(threadId)
+          && isValidId(msgId)
+          && isActiveStaff()
+          && (request.auth.uid in existing().participants);
+        allow list: if isVerified()
+          && isValidId(threadId)
+          && isActiveStaff()
+          && request.query.limit <= 300
+          && (request.auth.uid in resource.data.participants);
+
+        allow create: if isVerified()
+          && isValidId(threadId)
+          && isValidId(msgId)
+          && isActiveStaff()
+          && incoming().id == msgId
+          && incoming().thread_id == threadId
+          && incoming().sender_uid == request.auth.uid
+          && isValidMemberSmsMessage(incoming())
+          && incoming().createdAt == request.time
+          && incoming().keys().hasAll([
+            'id', 'thread_id', 'participants', 'sender_uid', 'sender_name', 'sender_role',
+            'recipient_uid', 'message_type', 'text', 'voice_data_url', 'voice_duration_sec',
+            'createdAt'
+          ])
+          && incoming().keys().hasOnly([
+            'id', 'thread_id', 'participants', 'sender_uid', 'sender_name', 'sender_role',
+            'sender_avatar_url', 'recipient_uid', 'message_type', 'text', 'voice_data_url',
+            'voice_duration_sec', 'created_at', 'createdAt'
+          ]);
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

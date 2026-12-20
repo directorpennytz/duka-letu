@@ -1,0 +1,604 @@
+{
+  "entities": {
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Global store identity, currency, VAT configuration, idle lock timer, and role permission templates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "store_name": { "type": "string", "maxLength": 120 },
+        "store_tagline": { "type": "string", "maxLength": 160 },
+        "currency_code": { "type": "string", "enum": ["TZS", "KES", "USD", "EUR", "UGX", "GBP"] },
+        "tax_rate": { "type": "number" },
+        "tax_enabled": { "type": "boolean" },
+        "tax_inclusive": { "type": "boolean" },
+        "idle_lock_minutes": { "type": "number" },
+        "receipt_header": { "type": "string", "maxLength": 200 },
+        "receipt_footer_en": { "type": "string", "maxLength": 300 },
+        "receipt_footer_sw": { "type": "string", "maxLength": 300 },
+        "address": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "tin_number": { "type": "string", "maxLength": 60 },
+        "role_permissions": { "type": "object" },
+        "updated_at": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "store_name", "currency_code", "tax_rate", "tax_enabled", "updatedAt"]
+    },
+    "StaffUser": {
+      "title": "StaffUser",
+      "description": "Authenticated staff profile tied to Firebase Auth UID with RBAC role and explicit permissions. Contains PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "auth_user_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "full_name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "accountant", "inventory_registrar", "cashier", "expense_recorder"] },
+        "permissions": { "type": "array" },
+        "phone": { "type": "string", "maxLength": 40 },
+        "sex": { "type": "string", "enum": ["", "male", "female", "other"] },
+        "age": { "type": ["number", "null"] },
+        "date_of_birth": { "type": "string", "maxLength": 20 },
+        "avatar_url": { "type": "string", "maxLength": 200000 },
+        "address": { "type": "string", "maxLength": 240 },
+        "bio": { "type": "string", "maxLength": 300 },
+        "emergency_contact": { "type": "string", "maxLength": 120 },
+        "is_active": { "type": "boolean" },
+        "is_protected": { "type": "boolean" },
+        "last_login_at": { "type": "string", "maxLength": 40 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "auth_user_id", "full_name", "email", "role", "permissions", "phone", "is_active", "is_protected", "createdAt", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Admin-managed staff allowlist entry keyed by sanitized email address for closed-registration Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "full_name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["admin", "accountant", "inventory_registrar", "cashier", "expense_recorder"] },
+        "permissions": { "type": "array" },
+        "is_active": { "type": "boolean" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "full_name", "email", "phone", "role", "permissions", "is_active", "created_by", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Bilingual product category.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name_en": { "type": "string", "maxLength": 80 },
+        "name_sw": { "type": "string", "maxLength": 80 },
+        "slug": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name_en", "name_sw", "slug", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Wholesale supplier contact record. Contains contact PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "contact_person": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 200 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "contact_person", "phone", "email", "address", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory catalog item with SKU, barcode, bilingual names, pricing, stock count, batch, and expiry date.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "maxLength": 64 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "name_en": { "type": "string", "maxLength": 120 },
+        "name_sw": { "type": "string", "maxLength": 120 },
+        "category_id": { "type": "string", "maxLength": 128 },
+        "supplier_id": { "type": "string", "maxLength": 128 },
+        "buying_price": { "type": "number" },
+        "selling_price": { "type": "number" },
+        "stock_quantity": { "type": "number" },
+        "reorder_level": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 32 },
+        "batch_number": { "type": "string", "maxLength": 64 },
+        "expiry_date": { "type": "string", "maxLength": 16 },
+        "is_active": { "type": "boolean" },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sku", "name_en", "name_sw", "buying_price", "selling_price", "stock_quantity", "reorder_level", "unit", "is_active", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer profile and credit ledger account. Contains PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "full_name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 200 },
+        "credit_limit": { "type": "number" },
+        "current_debt": { "type": "number" },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "full_name", "phone", "credit_limit", "current_debt", "createdAt", "updatedAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Immutable POS sales transaction header.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receipt_number": { "type": "string", "maxLength": 64 },
+        "customer_id": { "type": "string", "maxLength": 128 },
+        "staff_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staff_name": { "type": "string", "maxLength": 120 },
+        "cash_shift_id": { "type": "string", "maxLength": 128 },
+        "subtotal": { "type": "number" },
+        "discount_amount": { "type": "number" },
+        "tax_amount": { "type": "number" },
+        "total_amount": { "type": "number" },
+        "amount_paid": { "type": "number" },
+        "balance_due": { "type": "number" },
+        "refunded_amount": { "type": "number" },
+        "payment_method": { "type": "string", "enum": ["cash", "mobile_money", "card", "bank_transfer", "credit"] },
+        "payment_status": { "type": "string", "enum": ["paid", "partial", "credit", "partial_refund", "refunded"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "receipt_number", "staff_id", "staff_name", "subtotal", "discount_amount", "tax_amount", "total_amount", "amount_paid", "balance_due", "refunded_amount", "payment_method", "payment_status", "createdAt", "updatedAt"]
+    },
+    "SaleItem": {
+      "title": "SaleItem",
+      "description": "Line item belonging to a POS Sale.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sale_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "product_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staff_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "product_name_en": { "type": "string", "maxLength": 120 },
+        "product_name_sw": { "type": "string", "maxLength": 120 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "quantity": { "type": "number" },
+        "returned_quantity": { "type": "number" },
+        "unit_price": { "type": "number" },
+        "discount_amount": { "type": "number" },
+        "line_total": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sale_id", "product_id", "staff_id", "product_name_en", "product_name_sw", "sku", "quantity", "returned_quantity", "unit_price", "discount_amount", "line_total", "createdAt"]
+    },
+    "SaleReturn": {
+      "title": "SaleReturn",
+      "description": "Append-only sales return and refund record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "return_number": { "type": "string", "maxLength": 64 },
+        "sale_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receipt_number": { "type": "string", "maxLength": 64 },
+        "staff_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staff_name": { "type": "string", "maxLength": 120 },
+        "reason": { "type": "string", "enum": ["damaged", "wrong_item", "defective", "customer_changed_mind", "other"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "total_refund": { "type": "number" },
+        "restock_items": { "type": "boolean" },
+        "items": { "type": "array" },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "return_number", "sale_id", "receipt_number", "staff_id", "staff_name", "reason", "total_refund", "restock_items", "items", "createdAt"]
+    },
+    "CashShift": {
+      "title": "CashShift",
+      "description": "Cash register shift tracking opening float, live X-Report totals, closing cash, and Z-Report variance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shift_number": { "type": "string", "maxLength": 64 },
+        "staff_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staff_name": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "opening_float": { "type": "number" },
+        "closing_cash_counted": { "type": "number" },
+        "expected_cash": { "type": "number" },
+        "variance": { "type": "number" },
+        "total_cash_sales": { "type": "number" },
+        "total_mobile_sales": { "type": "number" },
+        "total_card_sales": { "type": "number" },
+        "total_bank_sales": { "type": "number" },
+        "total_credit_sales": { "type": "number" },
+        "total_refunds": { "type": "number" },
+        "orders_count": { "type": "number" },
+        "opened_at": { "type": "string", "maxLength": 40 },
+        "closed_at": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "shift_number", "staff_id", "staff_name", "status", "opening_float", "expected_cash", "total_cash_sales", "total_mobile_sales", "total_card_sales", "total_bank_sales", "total_credit_sales", "total_refunds", "orders_count", "opened_at", "createdAt", "updatedAt"]
+    },
+    "DebtPayment": {
+      "title": "DebtPayment",
+      "description": "Append-only customer debt repayment entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customer_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sale_id": { "type": "string", "maxLength": 128 },
+        "staff_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staff_name": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "payment_method": { "type": "string", "enum": ["cash", "mobile_money", "card", "bank_transfer"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "customer_id", "staff_id", "staff_name", "amount", "payment_method", "createdAt"]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Supplier restock purchase order.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "po_number": { "type": "string", "maxLength": 64 },
+        "supplier_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "product_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quantity": { "type": "number" },
+        "unit_cost": { "type": "number" },
+        "total_cost": { "type": "number" },
+        "status": { "type": "string", "enum": ["ordered", "received", "cancelled"] },
+        "expected_date": { "type": "string", "maxLength": 16 },
+        "received_at": { "type": "string", "maxLength": 40 },
+        "staff_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staff_name": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "po_number", "supplier_id", "product_id", "quantity", "unit_cost", "total_cost", "status", "expected_date", "staff_id", "staff_name", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operational business expense entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["rent", "utilities", "salaries", "restocking", "transport", "miscellaneous"] },
+        "expense_name": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 200 },
+        "amount": { "type": "number" },
+        "payment_method": { "type": "string", "enum": ["cash", "mobile_money", "card", "bank_transfer"] },
+        "recipient_phone": { "type": "string", "maxLength": 40 },
+        "expense_date": { "type": "string", "maxLength": 16 },
+        "staff_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staff_name": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "category", "description", "amount", "payment_method", "expense_date", "staff_id", "staff_name", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only security and operational audit event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staff_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staff_name": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "maxLength": 64 },
+        "entity_type": { "type": "string", "maxLength": 64 },
+        "entity_id": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 400 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "staff_id", "staff_name", "action", "entity_type", "entity_id", "details", "createdAt"]
+    },
+    "OnlinePresence": {
+      "title": "OnlinePresence",
+      "description": "Live ephemeral session presence record for active staff count and online roster (contains no PII).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "full_name": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "accountant", "inventory_registrar", "cashier", "expense_recorder"] },
+        "module": { "type": "string", "enum": ["dashboard", "pos", "sales", "orders", "inventory", "customers", "expenses", "purchasing", "users", "settings", "downloads", "profile", "members_sms"] },
+        "is_online": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "user_id", "full_name", "role", "module", "is_online", "updatedAt"]
+    },
+    "StorefrontInfo": {
+      "title": "StorefrontInfo",
+      "description": "Public-safe store branding info shown on Welcome Screen and Customer Portal (no TIN, tax config, or permissions).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "store_name": { "type": "string", "maxLength": 120 },
+        "store_tagline": { "type": "string", "maxLength": 160 },
+        "currency_code": { "type": "string", "enum": ["TZS", "KES", "USD", "EUR", "UGX", "GBP"] },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 200 },
+        "updated_at": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "store_name", "currency_code", "updatedAt"]
+    },
+    "StorefrontProduct": {
+      "title": "StorefrontProduct",
+      "description": "Public-safe mirrored catalog product for customer ordering (strictly excludes buying_price, supplier_id, batch_number).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "name_en": { "type": "string", "maxLength": 120 },
+        "name_sw": { "type": "string", "maxLength": 120 },
+        "category_id": { "type": "string", "maxLength": 128 },
+        "category_name_en": { "type": "string", "maxLength": 80 },
+        "category_name_sw": { "type": "string", "maxLength": 80 },
+        "selling_price": { "type": "number" },
+        "stock_quantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 32 },
+        "is_active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sku", "name_en", "name_sw", "selling_price", "stock_quantity", "unit", "is_active", "updatedAt"]
+    },
+    "CustomerAccount": {
+      "title": "CustomerAccount",
+      "description": "Self-registered public customer account isolated from staff_users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "auth_user_id": { "type": "string", "maxLength": 128 },
+        "full_name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "delivery_address": { "type": "string", "maxLength": 240 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "auth_user_id", "full_name", "email", "phone", "delivery_address", "createdAt", "updatedAt"]
+    },
+    "CustomerOrder": {
+      "title": "CustomerOrder",
+      "description": "Customer delivery order with real-time status tracking, received confirmation, and chat unread counters.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "order_number": { "type": "string", "maxLength": 64 },
+        "customer_uid": { "type": "string", "maxLength": 128 },
+        "customer_name": { "type": "string", "maxLength": 120 },
+        "customer_phone": { "type": "string", "maxLength": 40 },
+        "fulfillment_type": { "type": "string", "enum": ["delivery", "pickup"] },
+        "delivery_address": { "type": "string", "maxLength": 240 },
+        "delivery_notes": { "type": "string", "maxLength": 400 },
+        "items": { "type": "array" },
+        "total_amount": { "type": "number" },
+        "currency_code": { "type": "string", "enum": ["TZS", "KES", "USD", "EUR", "UGX", "GBP"] },
+        "status": { "type": "string", "enum": ["pending", "processing", "in_transit", "rejected", "completed"] },
+        "staff_note": { "type": "string", "maxLength": 400 },
+        "rejection_reason": { "type": "string", "maxLength": 400 },
+        "handled_by_uid": { "type": "string", "maxLength": 128 },
+        "handled_by_name": { "type": "string", "maxLength": 120 },
+        "received_at": { "type": "string", "maxLength": 40 },
+        "staff_unread": { "type": "number" },
+        "customer_unread": { "type": "number" },
+        "last_message_at": { "type": "string", "maxLength": 40 },
+        "last_message_preview": { "type": "string", "maxLength": 160 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "updated_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "order_number", "customer_uid", "customer_name", "customer_phone", "delivery_address", "items", "total_amount", "currency_code", "status", "staff_unread", "customer_unread", "createdAt", "updatedAt"]
+    },
+    "OrderMessage": {
+      "title": "OrderMessage",
+      "description": "Append-only live chat message between a customer and permitted staff inside an order.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "order_id": { "type": "string", "maxLength": 128 },
+        "sender_uid": { "type": "string", "maxLength": 128 },
+        "sender_name": { "type": "string", "maxLength": 120 },
+        "sender_role": { "type": "string", "enum": ["customer", "staff"] },
+        "text": { "type": "string", "maxLength": 1000 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "order_id", "sender_uid", "sender_name", "sender_role", "text", "createdAt"]
+    },
+    "StaffDirectoryMember": {
+      "title": "StaffDirectoryMember",
+      "description": "PII-free staff roster entry (name, role, avatar photo, active flag) visible to authenticated staff for Members SMS directory.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "full_name": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "accountant", "inventory_registrar", "cashier", "expense_recorder"] },
+        "avatar_url": { "type": "string", "maxLength": 200000 },
+        "is_active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "full_name", "role", "is_active", "updatedAt"]
+    },
+    "MemberSmsThread": {
+      "title": "MemberSmsThread",
+      "description": "1-to-1 staff direct SMS and voice note conversation thread with unread counters.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "participants": { "type": "array" },
+        "uid_low": { "type": "string", "maxLength": 128 },
+        "uid_high": { "type": "string", "maxLength": 128 },
+        "unread_low": { "type": "number" },
+        "unread_high": { "type": "number" },
+        "last_sender_uid": { "type": "string", "maxLength": 128 },
+        "last_message_type": { "type": "string", "enum": ["text", "voice"] },
+        "last_message_preview": { "type": "string", "maxLength": 160 },
+        "last_message_at": { "type": "string", "maxLength": 40 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "updated_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participants", "uid_low", "uid_high", "unread_low", "unread_high", "last_sender_uid", "last_message_type", "createdAt", "updatedAt"]
+    },
+    "MemberSmsMessage": {
+      "title": "MemberSmsMessage",
+      "description": "Append-only staff-to-staff message strictly restricted to text SMS or voice note.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "thread_id": { "type": "string", "maxLength": 128 },
+        "participants": { "type": "array" },
+        "sender_uid": { "type": "string", "maxLength": 128 },
+        "sender_name": { "type": "string", "maxLength": 120 },
+        "sender_role": { "type": "string", "enum": ["admin", "accountant", "inventory_registrar", "cashier", "expense_recorder"] },
+        "sender_avatar_url": { "type": "string", "maxLength": 200000 },
+        "recipient_uid": { "type": "string", "maxLength": 128 },
+        "message_type": { "type": "string", "enum": ["text", "voice"] },
+        "text": { "type": "string", "maxLength": 1000 },
+        "voice_data_url": { "type": "string", "maxLength": 450000 },
+        "voice_duration_sec": { "type": "number" },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "thread_id", "participants", "sender_uid", "sender_name", "sender_role", "recipient_uid", "message_type", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/store_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Global store settings document (store-01)."
+    },
+    "/staff_users/{uid}": {
+      "schema": { "$ref": "#/entities/StaffUser" },
+      "description": "Active staff profiles indexed by Firebase Auth UID (PII isolated)."
+    },
+    "/staff_invites/{emailKey}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Admin-registered staff email allowlist for closed Google Sign-In."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Bilingual product categories."
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Supplier directory (contact PII restricted to inventory/purchasing/admin)."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Product catalog and inventory stock quantities."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer profiles and credit debt ledger."
+    },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "POS sale headers."
+    },
+    "/sale_items/{itemId}": {
+      "schema": { "$ref": "#/entities/SaleItem" },
+      "description": "POS sale line items verified atomically against parent sale."
+    },
+    "/sale_returns/{returnId}": {
+      "schema": { "$ref": "#/entities/SaleReturn" },
+      "description": "Immutable sales returns and refunds ledger."
+    },
+    "/cash_shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/CashShift" },
+      "description": "Cash register shifts and Z-Report records."
+    },
+    "/debt_payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/DebtPayment" },
+      "description": "Immutable customer debt repayment records."
+    },
+    "/purchase_orders/{poId}": {
+      "schema": { "$ref": "#/entities/PurchaseOrder" },
+      "description": "Supplier purchase orders."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Business operational expenses."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only security and operations audit log."
+    },
+    "/online_presence/{sessionId}": {
+      "schema": { "$ref": "#/entities/OnlinePresence" },
+      "description": "Live session presence entries for showing active online staff count and names."
+    },
+    "/storefront_info/{infoId}": {
+      "schema": { "$ref": "#/entities/StorefrontInfo" },
+      "description": "Public-safe store identity for Welcome Screen and Customer Portal."
+    },
+    "/storefront_products/{productId}": {
+      "schema": { "$ref": "#/entities/StorefrontProduct" },
+      "description": "Public-safe product catalog mirror without cost or supplier fields."
+    },
+    "/customer_accounts/{uid}": {
+      "schema": { "$ref": "#/entities/CustomerAccount" },
+      "description": "Self-registered customer accounts isolated from staff permissions."
+    },
+    "/customer_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/CustomerOrder" },
+      "description": "Live customer delivery orders with status progression and unread message counters."
+    },
+    "/customer_orders/{orderId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/OrderMessage" },
+      "description": "Append-only live chat messages scoped to a customer order."
+    },
+    "/staff_directory/{uid}": {
+      "schema": { "$ref": "#/entities/StaffDirectoryMember" },
+      "description": "PII-free staff member roster for internal Members SMS."
+    },
+    "/member_sms_threads/{threadId}": {
+      "schema": { "$ref": "#/entities/MemberSmsThread" },
+      "description": "1-to-1 staff messaging thread headers and unread counters."
+    },
+    "/member_sms_threads/{threadId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/MemberSmsMessage" },
+      "description": "Append-only text SMS and voice note messages between staff operators."
+    }
+  }
+}

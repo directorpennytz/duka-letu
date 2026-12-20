@@ -1,0 +1,6 @@
+{
+  "name": "SokoLedger POS",
+  "description": "Enterprise bilingual English & Swahili Point of Sale, Inventory, Customer Credit, Purchasing, and Expense Management platform powered by Supabase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
