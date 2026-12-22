@@ -123,6 +123,8 @@
         "unit": { "type": "string", "maxLength": 32 },
         "batch_number": { "type": "string", "maxLength": 64 },
         "expiry_date": { "type": "string", "maxLength": 16 },
+        "has_image": { "type": "boolean" },
+        "image_updated_at": { "type": "string", "maxLength": 40 },
         "is_active": { "type": "boolean" },
         "created_at": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -373,6 +375,8 @@
         "selling_price": { "type": "number" },
         "stock_quantity": { "type": "number" },
         "unit": { "type": "string", "maxLength": 32 },
+        "has_image": { "type": "boolean" },
+        "image_updated_at": { "type": "string", "maxLength": 40 },
         "is_active": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -507,6 +511,53 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "thread_id", "participants", "sender_uid", "sender_name", "sender_role", "recipient_uid", "message_type", "createdAt"]
+    },
+    "DataArchive": {
+      "title": "DataArchive",
+      "description": "Immutable Admin-only backup snapshot metadata created automatically before resetting all or selected system data.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "reset_type": { "type": "string", "enum": ["full", "partial"] },
+        "scopes": { "type": "array" },
+        "counts": { "type": "object" },
+        "total_records": { "type": "number" },
+        "chunk_count": { "type": "number" },
+        "created_by_uid": { "type": "string", "maxLength": 128 },
+        "created_by_name": { "type": "string", "maxLength": 120 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "reset_type", "scopes", "counts", "total_records", "chunk_count", "created_by_uid", "created_by_name", "createdAt"]
+    },
+    "DataArchiveChunk": {
+      "title": "DataArchiveChunk",
+      "description": "Immutable JSON chunk belonging to an Admin-only DataArchive snapshot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "archive_id": { "type": "string", "maxLength": 128 },
+        "collection_name": { "type": "string", "maxLength": 64 },
+        "chunk_index": { "type": "number" },
+        "record_count": { "type": "number" },
+        "payload_json": { "type": "string", "maxLength": 650000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "archive_id", "collection_name", "chunk_index", "record_count", "payload_json", "createdAt"]
+    },
+    "ProductImage": {
+      "title": "ProductImage",
+      "description": "Public-safe compressed product thumbnail stored separately from inventory docs so stock updates remain compact.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "product_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "image_data_url": { "type": "string", "maxLength": 200000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "product_id", "image_data_url", "updatedAt"]
     }
   },
   "firestore": {
@@ -605,6 +656,18 @@
     "/member_sms_threads/{threadId}/messages/{msgId}": {
       "schema": { "$ref": "#/entities/MemberSmsMessage" },
       "description": "Append-only text SMS and voice note messages between staff operators."
+    },
+    "/data_archives/{archiveId}": {
+      "schema": { "$ref": "#/entities/DataArchive" },
+      "description": "Immutable Admin-only backup snapshot metadata created before data resets."
+    },
+    "/data_archives/{archiveId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/DataArchiveChunk" },
+      "description": "Immutable JSON data chunks for restoring or downloading archived snapshots."
+    },
+    "/product_images/{productId}": {
+      "schema": { "$ref": "#/entities/ProductImage" },
+      "description": "Public-safe compressed product photos decoupled from frequently updated inventory records."
     }
   }
 }

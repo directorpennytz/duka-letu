@@ -19,6 +19,9 @@ import {
   Sale,
   SaleItem,
   SaleReturn,
+  DataArchiveFull,
+  DataArchiveMetadata,
+  ResetScopeKey,
   SecurityStatusSummary,
   StaffRole,
   StaffUser,
@@ -1107,5 +1110,68 @@ export const posRepository = {
     }
     const { error } = await supabase.from('staff_users').delete().eq('id', user.id);
     if (error) throw new Error(error.message);
+  },
+
+  async listDataArchives(lang: Language = 'en'): Promise<DataArchiveMetadata[]> {
+    if (isSupabaseConfigured) return [];
+    const res = await apiRequest<{ archives: DataArchiveMetadata[] }>(
+      '/api/admin/archives',
+      { method: 'GET' },
+      lang
+    );
+    return res.archives || [];
+  },
+
+  async loadDataArchive(archiveId: string, lang: Language = 'en'): Promise<DataArchiveFull> {
+    if (isSupabaseConfigured) throw new Error('Not supported in Supabase mode.');
+    const res = await apiRequest<{ archive: DataArchiveFull }>(
+      `/api/admin/archives/${encodeURIComponent(archiveId)}`,
+      { method: 'GET' },
+      lang
+    );
+    return res.archive;
+  },
+
+  async resetSystemDataWithArchive(
+    params: {
+      scopes: ResetScopeKey[];
+      resetType: 'full' | 'partial';
+      label: string;
+      notes: string;
+    },
+    lang: Language = 'en'
+  ): Promise<DataArchiveMetadata> {
+    if (isSupabaseConfigured) throw new Error('Not supported in Supabase mode.');
+    const res = await apiRequest<{ archive: DataArchiveMetadata }>(
+      '/api/admin/reset',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          scopes: params.scopes,
+          resetType: params.resetType,
+          label: params.label,
+          notes: params.notes,
+          confirmation: 'RESET',
+        }),
+      },
+      lang
+    );
+    return res.archive;
+  },
+
+  async restoreDataArchive(
+    params: { archiveId: string; scopes?: ResetScopeKey[] },
+    lang: Language = 'en'
+  ): Promise<number> {
+    if (isSupabaseConfigured) throw new Error('Not supported in Supabase mode.');
+    const res = await apiRequest<{ restoredCount: number }>(
+      `/api/admin/archives/${encodeURIComponent(params.archiveId)}/restore`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ scopes: params.scopes }),
+      },
+      lang
+    );
+    return res.restoredCount || 0;
   },
 };

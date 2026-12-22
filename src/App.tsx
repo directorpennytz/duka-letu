@@ -2122,6 +2122,28 @@ export default function App() {
                   canManageSettings={userPermissions.has('settings.manage')}
                   canViewAudit={userPermissions.has('audit.view')}
                   canChangePassword={currentStaff.role === 'admin' && currentStaff.is_active}
+                  isSuperAdmin={currentStaff.role === 'admin' && currentStaff.is_active}
+                  currentStaff={currentStaff}
+                  resetCounts={{
+                    sales:
+                      snapshot.sales.length +
+                      snapshot.sale_items.length +
+                      snapshot.sale_returns.length +
+                      snapshot.cash_shifts.length,
+                    orders: customerOrders.length,
+                    expenses: snapshot.expenses.length,
+                    customers: snapshot.customers.length + snapshot.debt_payments.length,
+                    inventory:
+                      snapshot.products.length +
+                      snapshot.categories.length +
+                      snapshot.suppliers.length,
+                    purchasing: snapshot.purchase_orders.length,
+                    member_sms: memberSmsThreads.length,
+                    audit_logs: snapshot.audit_logs.length,
+                  }}
+                  onAfterDataReset={async () => {
+                    await loadData(true);
+                  }}
                   onSaveSettings={handleSaveSettings}
                   onChangePassword={handleChangeOwnPassword}
                   onNotify={notify}

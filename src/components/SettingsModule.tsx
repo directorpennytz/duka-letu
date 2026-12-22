@@ -10,11 +10,13 @@ import {
   AuditLog,
   CurrencyCode,
   Language,
+  ResetScopeKey,
   SecurityStatusSummary,
   StaffUser,
   StoreSettings,
 } from '../types/database';
 import { checkPasswordStrength } from '../utils/security';
+import { DataResetArchivePanel } from './DataResetArchivePanel';
 import { StaffVerifiedBadge } from './StaffVerifiedBadge';
 
 interface SettingsModuleProps {
@@ -26,6 +28,10 @@ interface SettingsModuleProps {
   canManageSettings: boolean;
   canViewAudit: boolean;
   canChangePassword?: boolean;
+  isSuperAdmin?: boolean;
+  currentStaff?: StaffUser;
+  resetCounts?: Record<ResetScopeKey, number>;
+  onAfterDataReset?: () => Promise<void>;
   onSaveSettings: (settings: StoreSettings) => Promise<void>;
   onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   onNotify: (type: 'success' | 'error' | 'info', message: string) => void;
@@ -39,13 +45,17 @@ export function SettingsModule({
   canManageSettings,
   canViewAudit,
   canChangePassword = true,
+  isSuperAdmin = false,
+  currentStaff,
+  resetCounts,
+  onAfterDataReset,
   onSaveSettings,
   onChangePassword,
   onNotify,
 }: SettingsModuleProps) {
   const t = getDictionary(lang);
 
-  const [activeTab, setActiveTab] = useState<'store' | 'security' | 'audit'>(
+  const [activeTab, setActiveTab] = useState<'store' | 'security' | 'audit' | 'reset'>(
     canManageSettings ? 'store' : canChangePassword ? 'security' : 'audit'
   );
   const [form, setForm] = useState<StoreSettings>(settings);
@@ -151,6 +161,19 @@ export function SettingsModule({
             }`}
           >
             {t.settings.tabAudit}
+          </button>
+        )}
+        {isSuperAdmin && currentStaff && resetCounts && onAfterDataReset && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('reset')}
+            className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+              activeTab === 'reset'
+                ? 'bg-red-600 text-white'
+                : 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30'
+            }`}
+          >
+            {t.settings.tabReset}
           </button>
         )}
       </div>
@@ -492,6 +515,20 @@ export function SettingsModule({
           </div>
         </div>
       )}
+
+      {activeTab === 'reset' &&
+        isSuperAdmin &&
+        currentStaff &&
+        resetCounts &&
+        onAfterDataReset && (
+          <DataResetArchivePanel
+            lang={lang}
+            currentStaff={currentStaff}
+            counts={resetCounts}
+            onAfterChange={onAfterDataReset}
+            onNotify={onNotify}
+          />
+        )}
     </div>
   );
 }

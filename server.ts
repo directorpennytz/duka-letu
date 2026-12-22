@@ -96,6 +96,9 @@ interface ServerStore {
     unit: string;
     batch_number: string;
     expiry_date: string | null;
+    has_image?: boolean;
+    image_updated_at?: string;
+    image_url?: string;
     is_active: boolean;
     created_at: string;
   }>;
@@ -233,6 +236,20 @@ interface ServerStore {
     entity_id: string;
     details: string;
     created_at: string;
+  }>;
+  data_archives?: Array<{
+    id: string;
+    label: string;
+    notes: string;
+    reset_type: 'full' | 'partial';
+    scopes: string[];
+    counts: Record<string, number>;
+    total_records: number;
+    chunk_count: number;
+    created_by_uid: string;
+    created_by_name: string;
+    created_at: string;
+    data: Record<string, Record<string, unknown>[]>;
   }>;
 }
 
@@ -1615,6 +1632,14 @@ function createServerApp() {
 
     const rawExpiry = cleanStr(req.body?.expiry_date, 20);
     const expiryDate = rawExpiry && /^\d{4}-\d{2}-\d{2}$/.test(rawExpiry) ? rawExpiry : null;
+    const rawImage = typeof req.body?.image_url === 'string' ? req.body.image_url.trim() : undefined;
+    const safeImageRe = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+    const hasValidNewImage =
+      rawImage !== undefined &&
+      rawImage !== '' &&
+      rawImage.length <= 200000 &&
+      safeImageRe.test(rawImage);
+    const imageRemoved = rawImage === '';
 
     if (isEdit) {
       const target = store.products.find((p) => p.id === req.body.id);
@@ -1637,6 +1662,15 @@ function createServerApp() {
       target.unit = cleanStr(req.body?.unit, 24) || 'pcs';
       target.batch_number = cleanStr(req.body?.batch_number, 64);
       target.expiry_date = expiryDate;
+      if (hasValidNewImage && rawImage) {
+        target.image_url = rawImage;
+        target.has_image = true;
+        target.image_updated_at = new Date().toISOString();
+      } else if (imageRemoved) {
+        target.image_url = '';
+        target.has_image = false;
+        target.image_updated_at = '';
+      }
       pushAudit(user.id, user.full_name, 'UPDATE_PRODUCT', 'products', target.id, `Updated ${target.name_en} (${target.sku})`);
       bumpVersion();
       saveStore(store);
@@ -1644,6 +1678,7 @@ function createServerApp() {
       return;
     }
 
+    const nowIso = new Date().toISOString();
     const created = {
       id: safeId('prod'),
       name_en: nameEn,
@@ -1659,8 +1694,11 @@ function createServerApp() {
       unit: cleanStr(req.body?.unit, 24) || 'pcs',
       batch_number: cleanStr(req.body?.batch_number, 64),
       expiry_date: expiryDate,
+      has_image: Boolean(hasValidNewImage),
+      image_updated_at: hasValidNewImage ? nowIso : '',
+      image_url: hasValidNewImage && rawImage ? rawImage : '',
       is_active: true,
-      created_at: new Date().toISOString(),
+      created_at: nowIso,
     };
     store.products.unshift(created);
     pushAudit(user.id, user.full_name, 'CREATE_PRODUCT', 'products', created.id, `Created ${created.name_en} (${created.sku})`);
@@ -2180,6 +2218,174 @@ function createServerApp() {
     bumpVersion();
     saveStore(store);
     res.json({ ok: true });
+  });
+
+  // =========================================================
+  // ADMIN-ONLY DATA RESET, ARCHIVE & RESTORE
+  // =========================================================
+  const SERVER_RESET_MAP: Record<string, Array<keyof ServerStore>> = {
+    sales: ['sales', 'sale_items', 'sale_returns', 'cash_shifts'],
+    expenses: ['expenses'],
+    customers: ['customers', 'debt_payments'],
+    inventory: ['categories', 'suppliers', 'products'],
+    purchasing: ['purchase_orders'],
+    audit_logs: ['audit_logs'],
+  };
+
+  app.get('/api/admin/archives', requireAuth, (req: AuthedRequest, res) => {
+    if (req.authUser!.role !== 'admin') {
+      res.status(403).json({ error: 'FORBIDDEN' });
+      return;
+    }
+    const list = (store.data_archives || []).map((a) => {
+      const { data: _omit, ...meta } = a;
+      void _omit;
+      return meta;
+    });
+    res.json({ archives: list });
+  });
+
+  app.get('/api/admin/archives/:id', requireAuth, (req: AuthedRequest, res) => {
+    if (req.authUser!.role !== 'admin') {
+      res.status(403).json({ error: 'FORBIDDEN' });
+      return;
+    }
+    if (!isValidParamId(req.params.id)) {
+      res.status(400).json({ error: 'INVALID_ID' });
+      return;
+    }
+    const arch = (store.data_archives || []).find((a) => a.id === req.params.id);
+    if (!arch) {
+      res.status(404).json({ error: 'NOT_FOUND' });
+      return;
+    }
+    res.json({ archive: arch });
+  });
+
+  app.post('/api/admin/reset', requireAuth, (req: AuthedRequest, res) => {
+    const actor = req.authUser!;
+    if (actor.role !== 'admin') {
+      pushAudit(actor.id, actor.full_name, 'UNAUTHORIZED_ATTEMPT', 'data_archives', 'reset', 'Non-admin attempted system reset');
+      saveStore(store);
+      res.status(403).json({ error: 'FORBIDDEN' });
+      return;
+    }
+    if (req.body?.confirmation !== 'RESET') {
+      res.status(400).json({ error: 'CONFIRMATION_REQUIRED' });
+      return;
+    }
+    const requested = Array.isArray(req.body?.scopes)
+      ? (req.body.scopes as string[]).filter((s) => typeof s === 'string' && s.length <= 32)
+      : [];
+    const validScopes = Array.from(new Set(requested.filter((s) => s in SERVER_RESET_MAP || s === 'orders' || s === 'member_sms')));
+    if (validScopes.length === 0) {
+      res.status(400).json({ error: 'NO_SCOPES_SELECTED' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const resetType: 'full' | 'partial' = req.body?.resetType === 'full' ? 'full' : 'partial';
+    const label = cleanStr(req.body?.label, 120) || `${resetType === 'full' ? 'Full Reset' : 'Partial Reset'} ${nowIso.slice(0, 10)}`;
+    const notes = cleanStr(req.body?.notes, 300);
+
+    const archivedData: Record<string, Record<string, unknown>[]> = {};
+    const counts: Record<string, number> = {};
+    let totalRecords = 0;
+
+    const mutableStore = store as unknown as Record<string, unknown[]>;
+    for (const scope of validScopes) {
+      const cols = SERVER_RESET_MAP[scope] || [];
+      for (const col of cols) {
+        const arr = Array.isArray(mutableStore[col]) ? [...mutableStore[col]] : [];
+        archivedData[col] = JSON.parse(JSON.stringify(arr)) as Record<string, unknown>[];
+        counts[col] = arr.length;
+        totalRecords += arr.length;
+      }
+    }
+
+    const archiveEntry = {
+      id: safeId('arch'),
+      label,
+      notes,
+      reset_type: resetType,
+      scopes: validScopes,
+      counts,
+      total_records: totalRecords,
+      chunk_count: totalRecords > 0 ? 1 : 0,
+      created_by_uid: actor.id,
+      created_by_name: actor.full_name,
+      created_at: nowIso,
+      data: archivedData,
+    };
+
+    if (!store.data_archives) store.data_archives = [];
+    store.data_archives.unshift(archiveEntry);
+
+    for (const scope of validScopes) {
+      const cols = SERVER_RESET_MAP[scope] || [];
+      for (const col of cols) {
+        if (Array.isArray(mutableStore[col])) {
+          mutableStore[col] = [];
+        }
+      }
+    }
+
+    pushAudit(actor.id, actor.full_name, 'SYSTEM_DATA_RESET', 'data_archives', archiveEntry.id, `${label} (${validScopes.join(', ')}) — ${totalRecords} records archived & cleared`);
+    bumpVersion();
+    saveStore(store);
+
+    const { data: _omit, ...meta } = archiveEntry;
+    void _omit;
+    res.status(201).json({ archive: meta });
+  });
+
+  app.post('/api/admin/archives/:id/restore', requireAuth, (req: AuthedRequest, res) => {
+    const actor = req.authUser!;
+    if (actor.role !== 'admin') {
+      res.status(403).json({ error: 'FORBIDDEN' });
+      return;
+    }
+    if (!isValidParamId(req.params.id)) {
+      res.status(400).json({ error: 'INVALID_ID' });
+      return;
+    }
+    const arch = (store.data_archives || []).find((a) => a.id === req.params.id);
+    if (!arch) {
+      res.status(404).json({ error: 'NOT_FOUND' });
+      return;
+    }
+    const chosenScopes =
+      Array.isArray(req.body?.scopes) && req.body.scopes.length > 0
+        ? (req.body.scopes as string[]).filter((s) => s in SERVER_RESET_MAP)
+        : arch.scopes.filter((s) => s in SERVER_RESET_MAP);
+
+    const mutableStore = store as unknown as Record<string, Array<Record<string, unknown>>>;
+    let restoredCount = 0;
+
+    for (const scope of chosenScopes) {
+      const cols = SERVER_RESET_MAP[scope] || [];
+      for (const col of cols) {
+        const incomingRows = arch.data[col];
+        if (!Array.isArray(incomingRows) || incomingRows.length === 0) continue;
+        const current = Array.isArray(mutableStore[col]) ? [...mutableStore[col]] : [];
+        const byId = new Map<string, Record<string, unknown>>();
+        for (const r of current) {
+          if (typeof r.id === 'string') byId.set(r.id, r);
+        }
+        for (const r of incomingRows) {
+          if (typeof r.id === 'string') {
+            byId.set(r.id, r);
+            restoredCount += 1;
+          }
+        }
+        mutableStore[col] = Array.from(byId.values());
+      }
+    }
+
+    pushAudit(actor.id, actor.full_name, 'SYSTEM_ARCHIVE_RESTORED', 'data_archives', arch.id, `Restored ${restoredCount} records from "${arch.label}"`);
+    bumpVersion();
+    saveStore(store);
+    res.json({ restoredCount });
   });
 
   // Safe API 404 & global error handler (never leaks stack traces)

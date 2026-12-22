@@ -1,7 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Download, Edit2, FolderPlus, Plus, Search, Trash2, Truck, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Download,
+  Edit2,
+  FolderPlus,
+  ImagePlus,
+  Loader2,
+  Package,
+  Plus,
+  Search,
+  Trash2,
+  Truck,
+  X,
+} from 'lucide-react';
 import { formatMoney, getDictionary } from '../i18n/translations';
 import { Category, Language, Product, StoreSettings, Supplier } from '../types/database';
+import { getSafeProductImageUrl, processProductImageFile } from '../utils/productImage';
 import { downloadSafeCsv } from '../utils/security';
 import { StockStatusIndicator } from './StockStatusIndicator';
 
@@ -101,7 +114,10 @@ export function InventoryModule({
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [supplierModalOpen, setSupplierModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [processingImage, setProcessingImage] = useState(false);
+  const [isDraggingImage, setIsDraggingImage] = useState(false);
   const [savedCustomUnits, setSavedCustomUnits] = useState<string[]>(() => loadSavedCustomUnits());
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   const [prodForm, setProdForm] = useState({
     name_en: '',
@@ -121,6 +137,8 @@ export function InventoryModule({
     customUnitName: '',
     batch_number: '',
     expiry_date: '',
+    image_url: '',
+    imageTouched: false,
   });
 
   const [catForm, setCatForm] = useState({ name_en: '', name_sw: '', slug: '' });
@@ -297,7 +315,11 @@ export function InventoryModule({
       customUnitName: '',
       batch_number: '',
       expiry_date: '',
+      image_url: '',
+      imageTouched: false,
     });
+    setProcessingImage(false);
+    setIsDraggingImage(false);
     setProductModalOpen(true);
   };
 
@@ -321,8 +343,35 @@ export function InventoryModule({
       customUnitName: '',
       batch_number: prod.batch_number ?? '',
       expiry_date: prod.expiry_date ?? '',
+      image_url: getSafeProductImageUrl(prod.image_url),
+      imageTouched: false,
     });
+    setProcessingImage(false);
+    setIsDraggingImage(false);
     setProductModalOpen(true);
+  };
+
+  const handleProductImageSelect = async (file: File | undefined) => {
+    if (!file) return;
+    setProcessingImage(true);
+    try {
+      const optimized = await processProductImageFile(file);
+      setProdForm((prev) => ({
+        ...prev,
+        image_url: optimized,
+        imageTouched: true,
+      }));
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      onNotify(
+        'error',
+        code === 'TOO_LARGE_AFTER_COMPRESS'
+          ? t.inventory.photoTooLargeError
+          : t.inventory.photoInvalidError
+      );
+    } finally {
+      setProcessingImage(false);
+    }
   };
 
   const handleSaveProduct = async (e: React.FormEvent) => {
@@ -418,6 +467,9 @@ export function InventoryModule({
         unit: resolvedUnit,
         batch_number: prodForm.batch_number.trim(),
         expiry_date: prodForm.expiry_date.trim() || null,
+        has_image: editingProduct?.has_image,
+        image_updated_at: editingProduct?.image_updated_at,
+        ...(prodForm.imageTouched ? { image_url: prodForm.image_url } : {}),
         is_active: true,
       });
       setProductModalOpen(false);
@@ -670,15 +722,29 @@ export function InventoryModule({
                     return (
                       <tr key={prod.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                         <td className="py-3 px-4">
-                          <div className="font-medium text-slate-900 dark:text-slate-100">
-                            {lang === 'sw' ? prod.name_sw : prod.name_en}
-                          </div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                            {prod.sku}
-                            {prod.barcode ? ` · ${prod.barcode}` : ''}
-                            {prod.batch_number ? ` · ${prod.batch_number}` : ''}
-                            {sup ? ` · ${sup.name}` : ''}
-                          </div>
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="h-11 w-11 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden flex items-center justify-center shrink-0">
+                              {getSafeProductImageUrl(prod.image_url) ? (
+                                <img
+                                  src={getSafeProductImageUrl(prod.image_url)}
+                                  alt={lang === 'sw' ? prod.name_sw : prod.name_en}
+                                  className="h-full w-full object-contain p-0.5"
+                                  loading="lazy"
+                                />
+                              ) : (
+                                <Package className="h-4 w-4 text-slate-300 dark:text-slate-600" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                                {lang === 'sw' ? prod.name_sw : prod.name_en}
+                              </div>
+                              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
+                                {prod.sku}
+                                {prod.barcode ? ` · ${prod.barcode}` : ''}
+                                {prod.batch_number ? ` · ${prod.batch_number}` : ''}
+                                {sup ? ` · ${sup.name}` : ''}
+                              </div>
                           {prod.expiry_date && (
                             <div
                               className={`text-[11px] font-medium mt-0.5 ${
@@ -694,8 +760,10 @@ export function InventoryModule({
                                 : expState === 'soon'
                                   ? `${t.inventory.expiringSoon}: ${prod.expiry_date}`
                                   : prod.expiry_date}
+                                </div>
+                              )}
                             </div>
-                          )}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">
                           {cat ? (lang === 'sw' ? cat.name_sw : cat.name_en) : '—'}
@@ -854,6 +922,108 @@ export function InventoryModule({
               </button>
             </div>
             <form onSubmit={handleSaveProduct} className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+              {/* Product Photo Upload */}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                    {t.inventory.photoLabel}
+                  </span>
+                  <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                    {t.inventory.photoOptional}
+                  </span>
+                </div>
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    void handleProductImageSelect(file);
+                  }}
+                />
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDraggingImage(true);
+                  }}
+                  onDragLeave={() => setIsDraggingImage(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDraggingImage(false);
+                    const file = e.dataTransfer.files?.[0];
+                    void handleProductImageSelect(file);
+                  }}
+                  className={`rounded-xl border border-dashed p-3 transition-colors ${
+                    isDraggingImage
+                      ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30'
+                      : 'border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3.5">
+                    <button
+                      type="button"
+                      onClick={() => imageInputRef.current?.click()}
+                      disabled={processingImage}
+                      className="h-24 w-24 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden flex items-center justify-center shrink-0 hover:border-emerald-500 transition-colors"
+                      aria-label={prodForm.image_url ? t.inventory.photoChange : t.inventory.photoUpload}
+                    >
+                      {processingImage ? (
+                        <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
+                      ) : getSafeProductImageUrl(prodForm.image_url) ? (
+                        <img
+                          src={getSafeProductImageUrl(prodForm.image_url)}
+                          alt={prodForm.name_sw || prodForm.name_en || t.inventory.photoLabel}
+                          className="h-full w-full object-contain p-1"
+                        />
+                      ) : (
+                        <ImagePlus className="h-7 w-7 text-slate-300 dark:text-slate-600" />
+                      )}
+                    </button>
+
+                    <div className="flex-1 min-w-0 space-y-2">
+                      <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                        {processingImage ? t.inventory.photoProcessing : t.inventory.photoDropHint}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => imageInputRef.current?.click()}
+                          disabled={processingImage}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-60"
+                        >
+                          <ImagePlus className="h-3.5 w-3.5" />
+                          <span>
+                            {prodForm.image_url ? t.inventory.photoChange : t.inventory.photoUpload}
+                          </span>
+                        </button>
+                        {prodForm.image_url && (
+                          <button
+                            type="button"
+                            disabled={processingImage}
+                            onClick={() =>
+                              setProdForm((prev) => ({
+                                ...prev,
+                                image_url: '',
+                                imageTouched: true,
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 dark:border-red-900/60 bg-white dark:bg-slate-900 hover:bg-red-50 dark:hover:bg-red-950/40 px-2.5 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 transition-colors"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>{t.inventory.photoRemove}</span>
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                        {t.inventory.photoHint}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
@@ -1173,7 +1343,7 @@ export function InventoryModule({
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || processingImage}
                   className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
                 >
                   {t.inventory.saveProduct}

@@ -4,6 +4,7 @@ import {
   Building2,
   CreditCard,
   Minus,
+  Package,
   PauseCircle,
   Plus,
   Search,
@@ -30,6 +31,7 @@ import {
   StaffUser,
   StoreSettings,
 } from '../types/database';
+import { getSafeProductImageUrl } from '../utils/productImage';
 import { ReceiptModal } from './ReceiptModal';
 import { StockStatusIndicator } from './StockStatusIndicator';
 
@@ -505,14 +507,28 @@ export function PosTerminalModule({
                       : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-emerald-500 dark:hover:border-emerald-500 hover:shadow-xs active:scale-[0.99]'
                   }`}
                 >
-                  <div className="space-y-1.5 w-full">
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      {category ? (lang === 'sw' ? category.name_sw : category.name_en) : prod.unit}
-                      <span aria-hidden="true"> · </span>
-                      <span className="font-mono">{prod.sku}</span>
+                  <div className="flex items-start gap-2.5 w-full">
+                    <div className="h-10 w-10 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden flex items-center justify-center shrink-0">
+                      {getSafeProductImageUrl(prod.image_url) ? (
+                        <img
+                          src={getSafeProductImageUrl(prod.image_url)}
+                          alt={displayName}
+                          className="h-full w-full object-contain p-0.5"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <Package className="h-4 w-4 text-slate-300 dark:text-slate-600" />
+                      )}
                     </div>
-                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2">
-                      {displayName}
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {category ? (lang === 'sw' ? category.name_sw : category.name_en) : prod.unit}
+                        <span aria-hidden="true"> · </span>
+                        <span className="font-mono">{prod.sku}</span>
+                      </div>
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2">
+                        {displayName}
+                      </div>
                     </div>
                   </div>
 

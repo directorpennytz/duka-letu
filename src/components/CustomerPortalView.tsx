@@ -22,7 +22,9 @@ import {
   Sun,
   Trash2,
   Truck,
+  X,
   XCircle,
+  ZoomIn,
 } from 'lucide-react';
 import { formatMoney, getDictionary } from '../i18n/translations';
 import { firestoreRepository } from '../services/firestoreRepository';
@@ -37,6 +39,7 @@ import {
   StorefrontProduct,
   ThemeMode,
 } from '../types/database';
+import { getSafeProductImageUrl } from '../utils/productImage';
 import {
   clampProductQty,
   formatQuantity,
@@ -113,6 +116,16 @@ export function CustomerPortalView({
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [activeChatOrderId, setActiveChatOrderId] = useState<string | null>(null);
   const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
+  const [previewProduct, setPreviewProduct] = useState<StorefrontProduct | null>(null);
+
+  useEffect(() => {
+    if (!previewProduct) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewProduct(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewProduct]);
 
   useEffect(() => {
     if (customer && !orderAddress) {
@@ -752,26 +765,57 @@ export function CustomerPortalView({
                     const displayName = lang === 'sw' ? p.name_sw : p.name_en;
                     const catLabel = lang === 'sw' ? p.category_name_sw : p.category_name_en;
                     const lineCost = Math.round(inCart * p.selling_price * 100) / 100;
+                    const safeImg = getSafeProductImageUrl(p.image_url);
                     return (
                       <div
                         key={p.id}
-                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between gap-3.5"
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col justify-between transition-shadow hover:shadow-sm"
                       >
-                        <div className="space-y-1">
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                            {catLabel || p.sku}
-                          </div>
-                          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
-                            {displayName}
-                          </h3>
-                          <div className="text-xs text-slate-500 dark:text-slate-400">
-                            {outOfStock
-                              ? t.customerPortal.outOfStock
-                              : `${t.customerPortal.inStock} · ${formatQuantity(p.stock_quantity)} ${meta.label}`}
+                        <div>
+                          {safeImg ? (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewProduct(p)}
+                              className="group relative w-full aspect-[4/3] bg-white border-b border-slate-100 dark:border-slate-800 overflow-hidden flex items-center justify-center focus:outline-none"
+                              aria-label={t.customerPortal.viewImage}
+                            >
+                              <img
+                                src={safeImg}
+                                alt={displayName}
+                                className={`h-full w-full object-contain p-3 transition-transform duration-200 group-hover:scale-105 ${
+                                  outOfStock ? 'opacity-50 grayscale' : ''
+                                }`}
+                                loading="lazy"
+                              />
+                              <span className="absolute bottom-2 right-2 h-7 w-7 rounded-full bg-slate-900/70 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                                <ZoomIn className="h-3.5 w-3.5" />
+                              </span>
+                            </button>
+                          ) : (
+                            <div className="w-full aspect-[4/3] bg-slate-50 dark:bg-slate-950/60 border-b border-slate-100 dark:border-slate-800 flex flex-col items-center justify-center gap-1 text-slate-300 dark:text-slate-600">
+                              <Package className="h-8 w-8" />
+                              <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                                {t.customerPortal.noPhoto}
+                              </span>
+                            </div>
+                          )}
+
+                          <div className="p-4 pb-2 space-y-1">
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {catLabel || p.sku}
+                            </div>
+                            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2">
+                              {displayName}
+                            </h3>
+                            <div className="text-xs text-slate-500 dark:text-slate-400">
+                              {outOfStock
+                                ? t.customerPortal.outOfStock
+                                : `${t.customerPortal.inStock} · ${formatQuantity(p.stock_quantity)} ${meta.label}`}
+                            </div>
                           </div>
                         </div>
 
-                        <div className="space-y-2 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                        <div className="space-y-2 p-4 pt-2.5 border-t border-slate-100 dark:border-slate-800 mt-2">
                           <div className="flex items-baseline justify-between gap-2">
                             <div className="font-mono text-sm font-bold text-slate-900 dark:text-slate-50">
                               {formatMoney(p.selling_price, currency)}{' '}
@@ -882,9 +926,22 @@ export function CustomerPortalView({
                           key={product.id}
                           className="space-y-1.5 text-xs pb-3 border-b border-slate-100 dark:border-slate-800 last:border-b-0"
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                              {lang === 'sw' ? product.name_sw : product.name_en}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="h-9 w-9 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden flex items-center justify-center shrink-0">
+                                {getSafeProductImageUrl(product.image_url) ? (
+                                  <img
+                                    src={getSafeProductImageUrl(product.image_url)}
+                                    alt={lang === 'sw' ? product.name_sw : product.name_en}
+                                    className="h-full w-full object-contain p-0.5"
+                                  />
+                                ) : (
+                                  <Package className="h-3.5 w-3.5 text-slate-300 dark:text-slate-600" />
+                                )}
+                              </div>
+                              <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                {lang === 'sw' ? product.name_sw : product.name_en}
+                              </div>
                             </div>
                             <button
                               type="button"
@@ -1369,6 +1426,71 @@ export function CustomerPortalView({
           </div>
         )}
       </main>
+
+      {/* Product Image Preview Modal */}
+      {previewProduct && getSafeProductImageUrl(previewProduct.image_url) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPreviewProduct(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-slate-800 gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                  {lang === 'sw' ? previewProduct.name_sw : previewProduct.name_en}
+                </h3>
+                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                  {previewProduct.sku}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewProduct(null)}
+                aria-label={t.customerPortal.closePreview}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="bg-white p-6 flex items-center justify-center aspect-square">
+              <img
+                src={getSafeProductImageUrl(previewProduct.image_url)}
+                alt={lang === 'sw' ? previewProduct.name_sw : previewProduct.name_en}
+                className="max-h-full max-w-full object-contain"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
+              <div>
+                <div className="font-mono text-base font-bold text-slate-900 dark:text-slate-50">
+                  {formatMoney(previewProduct.selling_price, currency)}{' '}
+                  <span className="font-sans text-xs font-normal text-slate-500 dark:text-slate-400">
+                    / {getUnitMeta(previewProduct.unit, previewProduct.selling_price, previewProduct.stock_quantity).label}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {previewProduct.stock_quantity <= 0
+                    ? t.customerPortal.outOfStock
+                    : `${t.customerPortal.inStock} · ${formatQuantity(previewProduct.stock_quantity)} ${getUnitMeta(previewProduct.unit, previewProduct.selling_price, previewProduct.stock_quantity).label}`}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={previewProduct.stock_quantity <= 0}
+                onClick={() => {
+                  stepCartQty(previewProduct, 1);
+                  setPreviewProduct(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 px-4 py-2 text-xs font-semibold text-white transition-colors shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{t.customerPortal.addToCart}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

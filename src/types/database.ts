@@ -150,6 +150,9 @@ export interface Product {
   unit: string;
   batch_number?: string;
   expiry_date?: string | null;
+  has_image?: boolean;
+  image_updated_at?: string;
+  image_url?: string;
   is_active: boolean;
   created_at: string;
 }
@@ -377,6 +380,9 @@ export interface StorefrontProduct {
   selling_price: number;
   stock_quantity: number;
   unit: string;
+  has_image?: boolean;
+  image_updated_at?: string;
+  image_url?: string;
   is_active: boolean;
 }
 
@@ -491,6 +497,54 @@ export interface MemberSmsMessage {
   voice_data_url: string;
   voice_duration_sec: number;
   created_at: string;
+}
+
+export type ResetScopeKey =
+  | 'sales'
+  | 'orders'
+  | 'expenses'
+  | 'customers'
+  | 'inventory'
+  | 'purchasing'
+  | 'member_sms'
+  | 'audit_logs';
+
+export type ArchiveCollectionName =
+  | 'sales'
+  | 'sale_items'
+  | 'sale_returns'
+  | 'cash_shifts'
+  | 'customer_orders'
+  | 'order_messages'
+  | 'expenses'
+  | 'customers'
+  | 'debt_payments'
+  | 'products'
+  | 'categories'
+  | 'suppliers'
+  | 'storefront_products'
+  | 'product_images'
+  | 'purchase_orders'
+  | 'member_sms_threads'
+  | 'member_sms_messages'
+  | 'audit_logs';
+
+export interface DataArchiveMetadata {
+  id: string;
+  label: string;
+  notes: string;
+  reset_type: 'full' | 'partial';
+  scopes: ResetScopeKey[];
+  counts: Partial<Record<ArchiveCollectionName, number>>;
+  total_records: number;
+  chunk_count: number;
+  created_by_uid: string;
+  created_by_name: string;
+  created_at: string;
+}
+
+export interface DataArchiveFull extends DataArchiveMetadata {
+  data: Partial<Record<ArchiveCollectionName, Record<string, unknown>[]>>;
 }
 
 export interface ToastMessage {

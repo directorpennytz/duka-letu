@@ -213,6 +213,8 @@ service cloud.firestore {
         && d.unit is string && d.unit.size() > 0 && d.unit.size() <= 32
         && isOptString(d, 'batch_number', 64)
         && isOptString(d, 'expiry_date', 16)
+        && isOptBool(d, 'has_image')
+        && isOptString(d, 'image_updated_at', 40)
         && d.is_active is bool
         && isOptString(d, 'created_at', 40)
         && d.createdAt is timestamp
@@ -406,7 +408,19 @@ service cloud.firestore {
         && d.selling_price is number && d.selling_price >= 0 && d.selling_price <= 1000000000
         && d.stock_quantity is number && d.stock_quantity >= 0 && d.stock_quantity <= 10000000
         && d.unit is string && d.unit.size() > 0 && d.unit.size() <= 32
+        && isOptBool(d, 'has_image')
+        && isOptString(d, 'image_updated_at', 40)
         && d.is_active is bool
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidProductImage(d) {
+      return d.id is string && isValidId(d.id)
+        && d.product_id is string && isValidId(d.product_id)
+        && d.image_data_url is string
+        && d.image_data_url.size() > 30
+        && d.image_data_url.size() <= 200000
+        && d.image_data_url.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
         && d.updatedAt is timestamp;
     }
 
@@ -530,6 +544,41 @@ service cloud.firestore {
             && d.voice_duration_sec is number && d.voice_duration_sec >= 1 && d.voice_duration_sec <= 120)
         )
         && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidDataArchive(d) {
+      return d.id is string && isValidId(d.id)
+        && d.label is string && d.label.size() > 0 && d.label.size() <= 120
+        && isOptString(d, 'notes', 300)
+        && d.reset_type in ['full', 'partial']
+        && d.scopes is list && d.scopes.size() > 0 && d.scopes.size() <= 10
+        && d.scopes.hasOnly([
+          'sales', 'orders', 'expenses', 'customers',
+          'inventory', 'purchasing', 'member_sms', 'audit_logs'
+        ])
+        && d.counts is map && d.counts.keys().size() <= 20
+        && d.total_records is number && d.total_records >= 0 && d.total_records <= 1000000
+        && d.chunk_count is number && d.chunk_count >= 0 && d.chunk_count <= 5000
+        && d.created_by_uid is string && isValidId(d.created_by_uid)
+        && d.created_by_name is string && d.created_by_name.size() > 0 && d.created_by_name.size() <= 120
+        && isOptString(d, 'created_at', 40)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidDataArchiveChunk(d) {
+      return d.id is string && isValidId(d.id)
+        && d.archive_id is string && isValidId(d.archive_id)
+        && d.collection_name in [
+          'sales', 'sale_items', 'sale_returns', 'cash_shifts',
+          'customer_orders', 'order_messages', 'expenses',
+          'customers', 'debt_payments', 'products', 'categories',
+          'suppliers', 'storefront_products', 'purchase_orders',
+          'member_sms_threads', 'member_sms_messages', 'audit_logs'
+        ]
+        && d.chunk_index is number && d.chunk_index >= 0 && d.chunk_index <= 5000
+        && d.record_count is number && d.record_count >= 1 && d.record_count <= 500
+        && d.payload_json is string && d.payload_json.size() > 0 && d.payload_json.size() <= 650000
         && d.createdAt is timestamp;
     }
 
@@ -790,7 +839,7 @@ service cloud.firestore {
         && incoming().keys().hasOnly([
           'id', 'sku', 'barcode', 'name_en', 'name_sw', 'category_id', 'supplier_id',
           'buying_price', 'selling_price', 'stock_quantity', 'reorder_level', 'unit',
-          'batch_number', 'expiry_date', 'is_active', 'created_at', 'createdAt', 'updatedAt'
+          'batch_number', 'expiry_date', 'has_image', 'image_updated_at', 'is_active', 'created_at', 'createdAt', 'updatedAt'
         ])
         && (isAdmin() || hasPerm('inventory.create'));
 
@@ -806,7 +855,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'sku', 'barcode', 'name_en', 'name_sw', 'category_id', 'supplier_id',
               'buying_price', 'selling_price', 'stock_quantity', 'reorder_level', 'unit',
-              'batch_number', 'expiry_date', 'is_active', 'updatedAt'
+              'batch_number', 'expiry_date', 'has_image', 'image_updated_at', 'is_active', 'updatedAt'
             ]))
           // Tier 2a: Cashier stock deduction only (monotonic decrease on sale)
           || (hasPerm('pos.sell')
@@ -879,8 +928,7 @@ service cloud.firestore {
         && isValidId(saleId)
         && incoming().id == saleId
         && isValidSale(incoming())
-        && incoming().staff_id == request.auth.uid
-        && incoming().refunded_amount == 0
+        && (isAdmin() || (incoming().staff_id == request.auth.uid && incoming().refunded_amount == 0))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().keys().hasAll([
@@ -908,7 +956,7 @@ service cloud.firestore {
         && (isAdmin() || hasPerm('pos.void') || hasPerm('orders.manage'))
         && incoming().diff(existing()).affectedKeys().hasOnly(['refunded_amount', 'payment_status', 'updatedAt']);
 
-      allow delete: if false;
+      allow delete: if isVerified() && isValidId(saleId) && isAdmin();
     }
 
     // -------------------------------------------------------------------------
@@ -926,8 +974,7 @@ service cloud.firestore {
         && isValidId(itemId)
         && incoming().id == itemId
         && isValidSaleItem(incoming())
-        && incoming().staff_id == request.auth.uid
-        && incoming().returned_quantity == 0
+        && (isAdmin() || (incoming().staff_id == request.auth.uid && incoming().returned_quantity == 0))
         && incoming().createdAt == request.time
         && incoming().keys().hasAll([
           'id', 'sale_id', 'product_id', 'staff_id', 'product_name_en', 'product_name_sw',
@@ -950,7 +997,7 @@ service cloud.firestore {
         && (isAdmin() || hasPerm('pos.void') || hasPerm('orders.manage'))
         && incoming().diff(existing()).affectedKeys().hasOnly(['returned_quantity']);
 
-      allow delete: if false;
+      allow delete: if isVerified() && isValidId(itemId) && isAdmin();
     }
 
     // -------------------------------------------------------------------------
@@ -968,7 +1015,7 @@ service cloud.firestore {
         && isValidId(returnId)
         && incoming().id == returnId
         && isValidSaleReturn(incoming())
-        && incoming().staff_id == request.auth.uid
+        && (isAdmin() || incoming().staff_id == request.auth.uid)
         && incoming().createdAt == request.time
         && incoming().keys().hasAll([
           'id', 'return_number', 'sale_id', 'receipt_number', 'staff_id', 'staff_name',
@@ -979,9 +1026,10 @@ service cloud.firestore {
           'reason', 'notes', 'total_refund', 'restock_items', 'items', 'created_at', 'createdAt'
         ])
         && (isAdmin() || hasPerm('pos.void'))
-        && exists(/databases/$(database)/documents/sales/$(incoming().sale_id));
+        && (isAdmin() || exists(/databases/$(database)/documents/sales/$(incoming().sale_id)));
 
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(returnId) && isAdmin();
     }
 
     // -------------------------------------------------------------------------
@@ -999,8 +1047,7 @@ service cloud.firestore {
         && isValidId(shiftId)
         && incoming().id == shiftId
         && isValidCashShift(incoming())
-        && incoming().staff_id == request.auth.uid
-        && incoming().status == 'open'
+        && (isAdmin() || (incoming().staff_id == request.auth.uid && incoming().status == 'open'))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().keys().hasAll([
@@ -1041,7 +1088,7 @@ service cloud.firestore {
             ]))
         );
 
-      allow delete: if false;
+      allow delete: if isVerified() && isValidId(shiftId) && isAdmin();
     }
 
     // -------------------------------------------------------------------------
@@ -1059,7 +1106,7 @@ service cloud.firestore {
         && isValidId(paymentId)
         && incoming().id == paymentId
         && isValidDebtPayment(incoming())
-        && incoming().staff_id == request.auth.uid
+        && (isAdmin() || incoming().staff_id == request.auth.uid)
         && incoming().createdAt == request.time
         && incoming().keys().hasAll([
           'id', 'customer_id', 'staff_id', 'staff_name', 'amount', 'payment_method', 'createdAt'
@@ -1069,9 +1116,10 @@ service cloud.firestore {
           'notes', 'created_at', 'createdAt'
         ])
         && (isAdmin() || hasPerm('customers.manage'))
-        && exists(/databases/$(database)/documents/customers/$(incoming().customer_id));
+        && (isAdmin() || exists(/databases/$(database)/documents/customers/$(incoming().customer_id)));
 
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(paymentId) && isAdmin();
     }
 
     // -------------------------------------------------------------------------
@@ -1089,8 +1137,7 @@ service cloud.firestore {
         && isValidId(poId)
         && incoming().id == poId
         && isValidPurchaseOrder(incoming())
-        && incoming().staff_id == request.auth.uid
-        && incoming().status == 'ordered'
+        && (isAdmin() || (incoming().staff_id == request.auth.uid && incoming().status == 'ordered'))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().keys().hasAll([
@@ -1103,8 +1150,8 @@ service cloud.firestore {
           'notes', 'created_at', 'createdAt', 'updatedAt'
         ])
         && (isAdmin() || hasPerm('purchasing.manage'))
-        && exists(/databases/$(database)/documents/suppliers/$(incoming().supplier_id))
-        && exists(/databases/$(database)/documents/products/$(incoming().product_id));
+        && (isAdmin() || exists(/databases/$(database)/documents/suppliers/$(incoming().supplier_id)))
+        && (isAdmin() || exists(/databases/$(database)/documents/products/$(incoming().product_id)));
 
       allow update: if isVerified()
         && isValidId(poId)
@@ -1116,7 +1163,7 @@ service cloud.firestore {
         && (isAdmin() || hasPerm('purchasing.manage'))
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'received_at', 'updatedAt']);
 
-      allow delete: if false;
+      allow delete: if isVerified() && isValidId(poId) && isAdmin();
     }
 
     // -------------------------------------------------------------------------
@@ -1134,7 +1181,7 @@ service cloud.firestore {
         && isValidId(expenseId)
         && incoming().id == expenseId
         && isValidExpense(incoming())
-        && incoming().staff_id == request.auth.uid
+        && (isAdmin() || incoming().staff_id == request.auth.uid)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().keys().hasAll([
@@ -1175,7 +1222,7 @@ service cloud.firestore {
         && isValidId(logId)
         && incoming().id == logId
         && isValidAuditLog(incoming())
-        && incoming().staff_id == request.auth.uid
+        && (isAdmin() || incoming().staff_id == request.auth.uid)
         && incoming().createdAt == request.time
         && incoming().keys().hasAll([
           'id', 'staff_id', 'staff_name', 'action', 'entity_type', 'entity_id', 'details', 'createdAt'
@@ -1185,7 +1232,8 @@ service cloud.firestore {
         ])
         && isActiveStaff();
 
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(logId) && isAdmin();
     }
 
     // -------------------------------------------------------------------------
@@ -1280,7 +1328,7 @@ service cloud.firestore {
         && incoming().keys().hasOnly([
           'id', 'sku', 'name_en', 'name_sw', 'category_id',
           'category_name_en', 'category_name_sw', 'selling_price',
-          'stock_quantity', 'unit', 'is_active', 'updatedAt'
+          'stock_quantity', 'unit', 'has_image', 'image_updated_at', 'is_active', 'updatedAt'
         ])
         && (isAdmin() || hasPerm('inventory.create') || hasPerm('inventory.edit'));
 
@@ -1294,11 +1342,42 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'sku', 'name_en', 'name_sw', 'category_id',
               'category_name_en', 'category_name_sw', 'selling_price',
-              'stock_quantity', 'unit', 'is_active', 'updatedAt'
+              'stock_quantity', 'unit', 'has_image', 'image_updated_at', 'is_active', 'updatedAt'
             ]))
           || ((hasPerm('pos.sell') || hasPerm('pos.void') || hasPerm('purchasing.manage') || hasPerm('orders.manage'))
             && incoming().diff(existing()).affectedKeys().hasOnly(['stock_quantity', 'updatedAt']))
         );
+
+      allow delete: if isVerified()
+        && isValidId(productId)
+        && (isAdmin() || hasPerm('inventory.edit'));
+    }
+
+    // -------------------------------------------------------------------------
+    // 18b. Public-Safe Product Images (decoupled from stock docs for efficiency)
+    // -------------------------------------------------------------------------
+    match /product_images/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if request.query.limit <= 500;
+
+      allow create: if isVerified()
+        && isValidId(productId)
+        && incoming().id == productId
+        && incoming().product_id == productId
+        && isValidProductImage(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['id', 'product_id', 'image_data_url', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'product_id', 'image_data_url', 'updatedAt'])
+        && (isAdmin() || hasPerm('inventory.create') || hasPerm('inventory.edit'));
+
+      allow update: if isVerified()
+        && isValidId(productId)
+        && incoming().id == existing().id
+        && incoming().product_id == existing().product_id
+        && isValidProductImage(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['image_data_url', 'updatedAt'])
+        && (isAdmin() || hasPerm('inventory.create') || hasPerm('inventory.edit'));
 
       allow delete: if isVerified()
         && isValidId(productId)
@@ -1375,24 +1454,36 @@ service cloud.firestore {
         && isValidId(orderId)
         && incoming().id == orderId
         && isValidCustomerOrder(incoming())
-        && incoming().customer_uid == request.auth.uid
-        && incoming().status == 'pending'
-        && incoming().staff_unread == 0
-        && incoming().customer_unread == 0
+        && (
+          (incoming().customer_uid == request.auth.uid
+            && incoming().status == 'pending'
+            && incoming().staff_unread == 0
+            && incoming().customer_unread == 0
+            && incoming().keys().hasOnly([
+              'id', 'order_number', 'customer_uid', 'customer_name', 'customer_phone',
+              'fulfillment_type', 'delivery_address', 'delivery_lat', 'delivery_lng', 'delivery_place_id',
+              'delivery_notes', 'items', 'total_amount', 'currency_code',
+              'status', 'staff_note', 'rejection_reason', 'handled_by_uid', 'handled_by_name',
+              'received_at', 'staff_unread', 'customer_unread', 'last_message_at',
+              'last_message_preview', 'created_at', 'updated_at', 'createdAt', 'updatedAt'
+            ]))
+          || (isAdmin()
+            && incoming().keys().hasOnly([
+              'id', 'order_number', 'customer_uid', 'customer_name', 'customer_phone',
+              'fulfillment_type', 'delivery_address', 'delivery_lat', 'delivery_lng', 'delivery_place_id',
+              'delivery_notes', 'items', 'total_amount', 'currency_code',
+              'status', 'staff_note', 'rejection_reason', 'handled_by_uid', 'handled_by_name',
+              'received_at', 'sale_id', 'inventory_sale_applied', 'inventory_restored',
+              'staff_unread', 'customer_unread', 'last_message_at',
+              'last_message_preview', 'created_at', 'updated_at', 'createdAt', 'updatedAt'
+            ]))
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().keys().hasAll([
           'id', 'order_number', 'customer_uid', 'customer_name', 'customer_phone',
           'delivery_address', 'items', 'total_amount', 'currency_code', 'status',
           'staff_unread', 'customer_unread', 'createdAt', 'updatedAt'
-        ])
-        && incoming().keys().hasOnly([
-          'id', 'order_number', 'customer_uid', 'customer_name', 'customer_phone',
-          'fulfillment_type', 'delivery_address', 'delivery_lat', 'delivery_lng', 'delivery_place_id',
-          'delivery_notes', 'items', 'total_amount', 'currency_code',
-          'status', 'staff_note', 'rejection_reason', 'handled_by_uid', 'handled_by_name',
-          'received_at', 'staff_unread', 'customer_unread', 'last_message_at',
-          'last_message_preview', 'created_at', 'updated_at', 'createdAt', 'updatedAt'
         ]);
 
       allow update: if isVerified()
@@ -1435,25 +1526,25 @@ service cloud.firestore {
             ]))
         );
 
-      allow delete: if false;
+      allow delete: if isVerified() && isValidId(orderId) && isAdmin();
 
-      // Subcollection: Real-Time Order Chat Messages (append-only)
+      // Subcollection: Real-Time Order Chat Messages (append-only; Admin archive reset/restore allowed)
       match /messages/{msgId} {
         allow get: if isVerified()
           && isValidId(orderId)
           && isValidId(msgId)
           && (
-            get(/databases/$(database)/documents/customer_orders/$(orderId)).data.customer_uid == request.auth.uid
-            || isAdmin()
+            isAdmin()
             || hasPerm('customers.chat')
+            || get(/databases/$(database)/documents/customer_orders/$(orderId)).data.customer_uid == request.auth.uid
           );
         allow list: if isVerified()
           && isValidId(orderId)
           && request.query.limit <= 200
           && (
-            get(/databases/$(database)/documents/customer_orders/$(orderId)).data.customer_uid == request.auth.uid
-            || isAdmin()
+            isAdmin()
             || hasPerm('customers.chat')
+            || get(/databases/$(database)/documents/customer_orders/$(orderId)).data.customer_uid == request.auth.uid
           );
 
         allow create: if isVerified()
@@ -1461,7 +1552,7 @@ service cloud.firestore {
           && isValidId(msgId)
           && incoming().id == msgId
           && incoming().order_id == orderId
-          && incoming().sender_uid == request.auth.uid
+          && (isAdmin() || incoming().sender_uid == request.auth.uid)
           && isValidOrderMessage(incoming())
           && incoming().createdAt == request.time
           && incoming().keys().hasAll([
@@ -1471,13 +1562,14 @@ service cloud.firestore {
             'id', 'order_id', 'sender_uid', 'sender_name', 'sender_role', 'text', 'created_at', 'createdAt'
           ])
           && (
-            (incoming().sender_role == 'customer'
+            isAdmin()
+            || (incoming().sender_role == 'customer'
               && get(/databases/$(database)/documents/customer_orders/$(orderId)).data.customer_uid == request.auth.uid)
-            || (incoming().sender_role == 'staff'
-              && (isAdmin() || hasPerm('customers.chat')))
+            || (incoming().sender_role == 'staff' && hasPerm('customers.chat'))
           );
 
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(orderId) && isValidId(msgId) && isAdmin();
       }
     }
 
@@ -1528,21 +1620,21 @@ service cloud.firestore {
         && isValidId(threadId)
         && isActiveStaff()
         && (
-          (resource == null && threadId.matches('^(' + request.auth.uid + '__.*|.*__' + request.auth.uid + ')$'))
+          isAdmin()
+          || (resource == null && threadId.matches('^(' + request.auth.uid + '__.*|.*__' + request.auth.uid + ')$'))
           || (resource != null && request.auth.uid in resource.data.participants)
         );
       allow list: if isVerified()
         && isActiveStaff()
         && request.query.limit <= 200
-        && (request.auth.uid in resource.data.participants);
+        && (isAdmin() || (request.auth.uid in resource.data.participants));
 
       allow create: if isVerified()
         && isValidId(threadId)
         && isActiveStaff()
         && incoming().id == threadId
         && isValidMemberSmsThread(incoming())
-        && (request.auth.uid in incoming().participants)
-        && incoming().last_sender_uid == request.auth.uid
+        && (isAdmin() || ((request.auth.uid in incoming().participants) && incoming().last_sender_uid == request.auth.uid))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().keys().hasAll([
@@ -1571,19 +1663,19 @@ service cloud.firestore {
           'last_message_preview', 'last_message_at', 'updated_at', 'updatedAt'
         ]);
 
-      allow delete: if false;
+      allow delete: if isVerified() && isValidId(threadId) && isAdmin();
 
       match /messages/{msgId} {
         allow get: if isVerified()
           && isValidId(threadId)
           && isValidId(msgId)
           && isActiveStaff()
-          && (request.auth.uid in existing().participants);
+          && (isAdmin() || (request.auth.uid in existing().participants));
         allow list: if isVerified()
           && isValidId(threadId)
           && isActiveStaff()
           && request.query.limit <= 300
-          && (request.auth.uid in resource.data.participants);
+          && (isAdmin() || (request.auth.uid in resource.data.participants));
 
         allow create: if isVerified()
           && isValidId(threadId)
@@ -1591,7 +1683,7 @@ service cloud.firestore {
           && isActiveStaff()
           && incoming().id == msgId
           && incoming().thread_id == threadId
-          && incoming().sender_uid == request.auth.uid
+          && (isAdmin() || incoming().sender_uid == request.auth.uid)
           && isValidMemberSmsMessage(incoming())
           && incoming().createdAt == request.time
           && incoming().keys().hasAll([
@@ -1605,7 +1697,58 @@ service cloud.firestore {
             'voice_duration_sec', 'created_at', 'createdAt'
           ])
           && (isAdmin() || (hasStaffDoc() && incoming().sender_role == get(staffPath()).data.role))
-          && exists(/databases/$(database)/documents/staff_directory/$(incoming().recipient_uid));
+          && (isAdmin() || exists(/databases/$(database)/documents/staff_directory/$(incoming().recipient_uid)));
+
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(threadId) && isValidId(msgId) && isAdmin();
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 23. Immutable Admin-Only Data Archives (Created Before Resets)
+    // -------------------------------------------------------------------------
+    match /data_archives/{archiveId} {
+      allow get: if isVerified() && isValidId(archiveId) && isAdmin();
+      allow list: if isVerified() && isAdmin() && request.query.limit <= 200;
+
+      allow create: if isVerified()
+        && isValidId(archiveId)
+        && isAdmin()
+        && incoming().id == archiveId
+        && isValidDataArchive(incoming())
+        && incoming().created_by_uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().keys().hasAll([
+          'id', 'label', 'reset_type', 'scopes', 'counts', 'total_records',
+          'chunk_count', 'created_by_uid', 'created_by_name', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'label', 'notes', 'reset_type', 'scopes', 'counts', 'total_records',
+          'chunk_count', 'created_by_uid', 'created_by_name', 'created_at', 'createdAt'
+        ]);
+
+      allow update, delete: if false;
+
+      match /chunks/{chunkId} {
+        allow get: if isVerified() && isValidId(archiveId) && isValidId(chunkId) && isAdmin();
+        allow list: if isVerified() && isValidId(archiveId) && isAdmin() && request.query.limit <= 500;
+
+        allow create: if isVerified()
+          && isValidId(archiveId)
+          && isValidId(chunkId)
+          && isAdmin()
+          && incoming().id == chunkId
+          && incoming().archive_id == archiveId
+          && isValidDataArchiveChunk(incoming())
+          && incoming().createdAt == request.time
+          && incoming().keys().hasAll([
+            'id', 'archive_id', 'collection_name', 'chunk_index', 'record_count',
+            'payload_json', 'createdAt'
+          ])
+          && incoming().keys().hasOnly([
+            'id', 'archive_id', 'collection_name', 'chunk_index', 'record_count',
+            'payload_json', 'createdAt'
+          ]);
 
         allow update, delete: if false;
       }

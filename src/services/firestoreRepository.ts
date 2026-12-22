@@ -12,6 +12,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocs,
   increment,
@@ -22,6 +23,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
@@ -62,8 +64,12 @@ import {
   OrderMessage,
   PermissionKey,
   Product,
+  ArchiveCollectionName,
+  DataArchiveFull,
+  DataArchiveMetadata,
   PurchaseOrder,
   RefundReason,
+  ResetScopeKey,
   Sale,
   SaleItem,
   SaleReturn,
@@ -78,12 +84,89 @@ import {
   StoreSettings,
   Supplier,
 } from '../types/database';
-import { getSafeAvatarUrl, isSafeAudioDataUrl } from '../utils/security';
+import {
+  chunkRecordsForArchive,
+  resolveCollectionsForScopes,
+} from '../utils/resetScopes';
+import { getSafeAvatarUrl, isSafeAudioDataUrl, isSafeImageDataUrl } from '../utils/security';
 import { broadcastDataMutation } from './realtimeSync';
 
 const STORE_SETTINGS_DOC_ID = 'store-01';
 export const PRESENCE_HEARTBEAT_MS = 25_000;
 export const PRESENCE_STALE_MS = 70_000;
+
+// In-memory cache keyed by productId -> { version, url } so stock updates and re-renders
+// never trigger redundant Firestore reads for unchanged product images.
+const productImageCache = new Map<string, { version: string; url: string }>();
+
+function getCachedProductImage(productId: string, version?: string): string {
+  const entry = productImageCache.get(productId);
+  if (!entry) return '';
+  if (version && entry.version !== version) return '';
+  return entry.url;
+}
+
+function setCachedProductImage(productId: string, version: string, url: string): void {
+  if (!isSafeImageDataUrl(url)) return;
+  productImageCache.set(productId, { version, url });
+}
+
+function clearCachedProductImage(productId: string): void {
+  productImageCache.delete(productId);
+}
+
+async function hydrateWithProductImages<
+  T extends { id: string; has_image?: boolean; image_updated_at?: string; image_url?: string }
+>(items: T[]): Promise<T[]> {
+  const uncached = items.filter(
+    (item) => item.has_image && !getCachedProductImage(item.id, item.image_updated_at)
+  );
+
+  if (uncached.length > 0) {
+    try {
+      if (uncached.length <= 5) {
+        await Promise.all(
+          uncached.map(async (item) => {
+            try {
+              const snap = await getDoc(doc(db, 'product_images', item.id));
+              if (!snap.exists()) return;
+              const data = snap.data() as Record<string, unknown>;
+              const url = typeof data.image_data_url === 'string' ? data.image_data_url : '';
+              if (url && isSafeImageDataUrl(url)) {
+                setCachedProductImage(item.id, item.image_updated_at || '', url);
+              }
+            } catch {
+              // Keep product visible without image if single image read fails
+            }
+          })
+        );
+      } else {
+        const snap = await getDocs(query(collection(db, 'product_images'), limit(500)));
+        const byId = new Map<string, string>();
+        for (const d of snap.docs) {
+          const data = d.data() as Record<string, unknown>;
+          const url = typeof data.image_data_url === 'string' ? data.image_data_url : '';
+          if (url && isSafeImageDataUrl(url)) {
+            byId.set(d.id, url);
+          }
+        }
+        for (const item of uncached) {
+          const found = byId.get(item.id);
+          if (found) {
+            setCachedProductImage(item.id, item.image_updated_at || '', found);
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: catalog stays usable even if image hydration fails
+    }
+  }
+
+  return items.map((item) => ({
+    ...item,
+    image_url: item.has_image ? getCachedProductImage(item.id, item.image_updated_at) : '',
+  }));
+}
 
 function clip(value: string | null | undefined, max: number): string {
   return (value ?? '').trim().slice(0, max);
@@ -515,13 +598,15 @@ export const firestoreRepository = {
       }
     }
 
+    const hydratedProducts = await hydrateWithProductImages(products);
+
     // Best-effort backfill of public-safe storefront info & catalog mirrors
     if (has('settings.manage') || isAdminUser) {
       this.syncStorefrontInfo(storeSettings).catch(() => undefined);
     }
     if (has('inventory.create') || has('inventory.edit') || has('inventory.view') || isAdminUser) {
       this.backfillStorefrontProducts(
-        products,
+        hydratedProducts,
         categories,
         isAdminUser || has('inventory.edit')
       ).catch(() => undefined);
@@ -540,7 +625,7 @@ export const firestoreRepository = {
       staff_users: Array.from(staffByEmail.values()),
       categories,
       suppliers,
-      products,
+      products: hydratedProducts,
       customers,
       sales,
       sale_items: saleItems,
@@ -1015,6 +1100,32 @@ export const firestoreRepository = {
   ): Promise<void> {
     const isEdit = Boolean(input.id);
     const id = input.id || makeSafeDocId('prd');
+    const nowIso = new Date().toISOString();
+
+    let hasImage = Boolean(input.has_image);
+    let imageUpdatedAt = clip(input.image_updated_at || '', 40);
+    let nextImageDataUrl: string | null = null;
+    let shouldDeleteImage = false;
+
+    if (input.image_url !== undefined) {
+      const candidate = input.image_url.trim();
+      if (candidate) {
+        if (!isSafeImageDataUrl(candidate)) {
+          throw new Error('Invalid product image format or size.');
+        }
+        const cachedPrev = getCachedProductImage(id, imageUpdatedAt);
+        if (!isEdit || !hasImage || candidate !== cachedPrev) {
+          nextImageDataUrl = candidate;
+          hasImage = true;
+          imageUpdatedAt = nowIso;
+        }
+      } else if (hasImage || isEdit) {
+        shouldDeleteImage = true;
+        hasImage = false;
+        imageUpdatedAt = '';
+      }
+    }
+
     const payload = {
       sku: clip(input.sku, 64),
       barcode: clip(input.barcode, 64),
@@ -1029,10 +1140,25 @@ export const firestoreRepository = {
       unit: clip(input.unit || 'pcs', 32),
       batch_number: clip(input.batch_number, 64),
       expiry_date: clip(input.expiry_date || '', 16),
+      has_image: hasImage,
+      image_updated_at: imageUpdatedAt,
       is_active: Boolean(input.is_active),
     };
 
     try {
+      if (nextImageDataUrl) {
+        await setDoc(doc(db, 'product_images', id), {
+          id,
+          product_id: id,
+          image_data_url: nextImageDataUrl,
+          updatedAt: serverTimestamp(),
+        });
+        setCachedProductImage(id, imageUpdatedAt, nextImageDataUrl);
+      } else if (shouldDeleteImage) {
+        await deleteDoc(doc(db, 'product_images', id)).catch(() => undefined);
+        clearCachedProductImage(id);
+      }
+
       if (isEdit) {
         await updateDoc(doc(db, 'products', id), {
           ...payload,
@@ -1042,7 +1168,7 @@ export const firestoreRepository = {
         await setDoc(doc(db, 'products', id), {
           id,
           ...payload,
-          created_at: new Date().toISOString(),
+          created_at: nowIso,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1061,6 +1187,8 @@ export const firestoreRepository = {
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `products/${productId}`);
     }
+    clearCachedProductImage(productId);
+    deleteDoc(doc(db, 'product_images', productId)).catch(() => undefined);
     deleteDoc(doc(db, 'storefront_products', productId)).catch(() => undefined);
     broadcastDataMutation('products', actorName, 'Product removed', 'Bidhaa imeondolewa');
   },
@@ -1661,7 +1789,17 @@ export const firestoreRepository = {
   async syncStorefrontProduct(
     product: Pick<
       Product,
-      'id' | 'sku' | 'name_en' | 'name_sw' | 'category_id' | 'selling_price' | 'stock_quantity' | 'unit' | 'is_active'
+      | 'id'
+      | 'sku'
+      | 'name_en'
+      | 'name_sw'
+      | 'category_id'
+      | 'selling_price'
+      | 'stock_quantity'
+      | 'unit'
+      | 'has_image'
+      | 'image_updated_at'
+      | 'is_active'
     >,
     categories?: Category[]
   ): Promise<void> {
@@ -1697,6 +1835,8 @@ export const firestoreRepository = {
       selling_price: clampNum(product.selling_price, 0, 1000000000),
       stock_quantity: clampNum(product.stock_quantity, 0, 10000000),
       unit: clip(product.unit || 'pcs', 32),
+      has_image: Boolean(product.has_image),
+      image_updated_at: clip(product.image_updated_at || '', 40),
       is_active: Boolean(product.is_active),
       updatedAt: serverTimestamp(),
     });
@@ -1735,6 +1875,8 @@ export const firestoreRepository = {
         selling_price: clampNum(p.selling_price, 0, 1000000000),
         stock_quantity: clampNum(p.stock_quantity, 0, 10000000),
         unit: clip(p.unit || 'pcs', 32),
+        has_image: Boolean(p.has_image),
+        image_updated_at: clip(p.image_updated_at || '', 40),
         is_active: Boolean(p.is_active),
       };
 
@@ -1750,6 +1892,8 @@ export const firestoreRepository = {
         Number(prev.selling_price ?? -1) !== next.selling_price ||
         Number(prev.stock_quantity ?? -1) !== next.stock_quantity ||
         String(prev.unit ?? '') !== next.unit ||
+        Boolean(prev.has_image) !== next.has_image ||
+        String(prev.image_updated_at ?? '') !== next.image_updated_at ||
         Boolean(prev.is_active) !== next.is_active;
 
       if (changed) {
@@ -1791,14 +1935,31 @@ export const firestoreRepository = {
     onError?: (err: unknown) => void
   ): () => void {
     const q = query(collection(db, 'storefront_products'), limit(500));
+    let seq = 0;
     return onSnapshot(
       q,
       (snap) => {
-        const items = snap.docs
+        const mySeq = ++seq;
+        const baseItems = snap.docs
           .map((d) => stripTimestamps(d.data() as Record<string, unknown>) as unknown as StorefrontProduct)
           .filter((p) => p.is_active !== false)
           .sort((a, b) => a.name_en.localeCompare(b.name_en));
-        onUpdate(items);
+
+        // Emit immediately using any cached product images for snappy rendering
+        const immediate = baseItems.map((p) => ({
+          ...p,
+          image_url: p.has_image ? getCachedProductImage(p.id, p.image_updated_at) : '',
+        }));
+        onUpdate(immediate);
+
+        const hasUncached = baseItems.some(
+          (p) => p.has_image && !getCachedProductImage(p.id, p.image_updated_at)
+        );
+        if (hasUncached) {
+          void hydrateWithProductImages(baseItems).then((hydrated) => {
+            if (mySeq === seq) onUpdate(hydrated);
+          });
+        }
       },
       (err) => {
         if (onError) onError(err);
@@ -2668,5 +2829,428 @@ export const firestoreRepository = {
     } catch {
       // Ignore transient permission or offline races
     }
+  },
+
+  // =========================================================================
+  // ADMIN-ONLY: ARCHIVE, RESET & RESTORE SYSTEM DATA
+  // =========================================================================
+  async listDataArchives(): Promise<DataArchiveMetadata[]> {
+    try {
+      const q = query(
+        collection(db, 'data_archives'),
+        orderBy('created_at', 'desc'),
+        limit(100)
+      );
+      const snap = await getDocs(q);
+      return snap.docs.map(
+        (d) => stripTimestamps(d.data() as Record<string, unknown>) as unknown as DataArchiveMetadata
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'data_archives');
+    }
+  },
+
+  async loadDataArchive(archiveId: string): Promise<DataArchiveFull> {
+    try {
+      const metaSnap = await getDoc(doc(db, 'data_archives', archiveId));
+      if (!metaSnap.exists()) {
+        throw new Error('Archive not found.');
+      }
+      const meta = stripTimestamps(
+        metaSnap.data() as Record<string, unknown>
+      ) as unknown as DataArchiveMetadata;
+
+      const data: Partial<Record<ArchiveCollectionName, Record<string, unknown>[]>> = {};
+      let lastChunk: unknown = null;
+      for (;;) {
+        const q = lastChunk
+          ? query(
+              collection(db, 'data_archives', archiveId, 'chunks'),
+              orderBy(documentId()),
+              startAfter(lastChunk),
+              limit(200)
+            )
+          : query(
+              collection(db, 'data_archives', archiveId, 'chunks'),
+              orderBy(documentId()),
+              limit(200)
+            );
+        const snap = await getDocs(q);
+        if (snap.empty) break;
+
+        for (const chunkDoc of snap.docs) {
+          const chunkData = chunkDoc.data() as Record<string, unknown>;
+          const colName = String(chunkData.collection_name || '') as ArchiveCollectionName;
+          const payloadJson = String(chunkData.payload_json || '[]');
+          const parsed = JSON.parse(payloadJson) as Record<string, unknown>[];
+          if (!data[colName]) data[colName] = [];
+          data[colName]!.push(...parsed);
+        }
+
+        if (snap.size < 200) break;
+        lastChunk = snap.docs[snap.docs.length - 1];
+      }
+
+      return { ...meta, data };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `data_archives/${archiveId}`);
+    }
+  },
+
+  async resetSystemDataWithArchive(params: {
+    actor: StaffUser;
+    scopes: ResetScopeKey[];
+    resetType: 'full' | 'partial';
+    label: string;
+    notes: string;
+    onProgress?: (step: string) => void;
+  }): Promise<DataArchiveMetadata> {
+    const uid = auth.currentUser?.uid;
+    if (!uid) throw new Error('Authentication required.');
+    const uniqueScopes = Array.from(new Set(params.scopes));
+    if (uniqueScopes.length === 0) {
+      throw new Error('Select at least one data group to reset.');
+    }
+
+    const fetchCollectionRecords = async (
+      colPath: string,
+      pageSize: number
+    ): Promise<Array<{ id: string; raw: Record<string, unknown> }>> => {
+      const results: Array<{ id: string; raw: Record<string, unknown> }> = [];
+      let lastSnap: unknown = null;
+      for (;;) {
+        const q = lastSnap
+          ? query(
+              collection(db, colPath),
+              orderBy(documentId()),
+              startAfter(lastSnap),
+              limit(pageSize)
+            )
+          : query(collection(db, colPath), orderBy(documentId()), limit(pageSize));
+        const snap = await getDocs(q);
+        if (snap.empty) break;
+        for (const d of snap.docs) {
+          results.push({
+            id: d.id,
+            raw: stripTimestamps({ id: d.id, ...(d.data() as Record<string, unknown>) }),
+          });
+        }
+        if (snap.size < pageSize) break;
+        lastSnap = snap.docs[snap.docs.length - 1];
+      }
+      return results;
+    };
+
+    const targetCollections = resolveCollectionsForScopes(uniqueScopes);
+    const archivedData: Partial<Record<ArchiveCollectionName, Record<string, unknown>[]>> = {};
+    const counts: Partial<Record<ArchiveCollectionName, number>> = {};
+    const deleteTargets: Array<{ path: string; id: string }> = [];
+
+    params.onProgress?.('collecting');
+
+    const topLevelFetchLimits: Partial<Record<ArchiveCollectionName, number>> = {
+      categories: 400,
+      suppliers: 400,
+      products: 400,
+      storefront_products: 400,
+      product_images: 400,
+      customers: 400,
+      sales: 400,
+      sale_items: 500,
+      sale_returns: 400,
+      cash_shifts: 400,
+      debt_payments: 400,
+      purchase_orders: 400,
+      expenses: 400,
+      customer_orders: 150,
+      member_sms_threads: 150,
+      audit_logs: 400,
+    };
+
+    for (const colName of targetCollections) {
+      if (colName === 'order_messages' || colName === 'member_sms_messages') continue;
+      const pageSize = topLevelFetchLimits[colName] ?? 300;
+      const docs = await fetchCollectionRecords(colName, pageSize);
+      archivedData[colName] = docs.map((item) => item.raw);
+      counts[colName] = docs.length;
+
+      // Capture nested subcollections before parent deletion
+      if (colName === 'customer_orders' && targetCollections.includes('order_messages')) {
+        const orderMsgs: Record<string, unknown>[] = [];
+        for (const ord of docs) {
+          const msgDocs = await fetchCollectionRecords(`customer_orders/${ord.id}/messages`, 150);
+          for (const m of msgDocs) {
+            orderMsgs.push(m.raw);
+            deleteTargets.push({ path: `customer_orders/${ord.id}/messages`, id: m.id });
+          }
+        }
+        archivedData.order_messages = orderMsgs;
+        counts.order_messages = orderMsgs.length;
+      }
+
+      if (colName === 'member_sms_threads' && targetCollections.includes('member_sms_messages')) {
+        const smsMsgs: Record<string, unknown>[] = [];
+        for (const th of docs) {
+          const msgDocs = await fetchCollectionRecords(`member_sms_threads/${th.id}/messages`, 250);
+          for (const m of msgDocs) {
+            smsMsgs.push(m.raw);
+            deleteTargets.push({ path: `member_sms_threads/${th.id}/messages`, id: m.id });
+          }
+        }
+        archivedData.member_sms_messages = smsMsgs;
+        counts.member_sms_messages = smsMsgs.length;
+      }
+    }
+
+    // Build deletion order: child docs first, then top-level child collections, then parents
+    const topDeleteOrder: ArchiveCollectionName[] = [
+      'sale_items',
+      'sale_returns',
+      'debt_payments',
+      'purchase_orders',
+      'sales',
+      'cash_shifts',
+      'expenses',
+      'customers',
+      'product_images',
+      'storefront_products',
+      'products',
+      'categories',
+      'suppliers',
+      'customer_orders',
+      'member_sms_threads',
+      'audit_logs',
+    ];
+    for (const colName of topDeleteOrder) {
+      if (!targetCollections.includes(colName)) continue;
+      const rows = archivedData[colName] || [];
+      for (const row of rows) {
+        const rowId = String(row.id || '');
+        if (rowId) deleteTargets.push({ path: colName, id: rowId });
+      }
+    }
+
+    const totalRecords = Object.values(counts).reduce((sum, n) => sum + (n || 0), 0);
+
+    // 1. Write immutable archive metadata & chunked JSON backup BEFORE deleting anything
+    params.onProgress?.('archiving');
+    const archiveId = makeSafeDocId('arch');
+    const nowIso = new Date().toISOString();
+    const safeLabel =
+      clip(params.label, 120) ||
+      `${params.resetType === 'full' ? 'Full Reset' : 'Partial Reset'} ${nowIso.slice(0, 10)}`;
+    const safeNotes = clip(params.notes, 300);
+
+    const chunkWrites: Array<{
+      id: string;
+      collection_name: ArchiveCollectionName;
+      chunk_index: number;
+      record_count: number;
+      payload_json: string;
+    }> = [];
+
+    let chunkIndex = 0;
+    for (const colName of targetCollections) {
+      const rows = archivedData[colName] || [];
+      if (rows.length === 0) continue;
+      const chunks = chunkRecordsForArchive(rows);
+      for (const ch of chunks) {
+        chunkWrites.push({
+          id: `chk-${String(chunkIndex).padStart(4, '0')}`,
+          collection_name: colName,
+          chunk_index: chunkIndex,
+          record_count: ch.recordCount,
+          payload_json: ch.payloadJson,
+        });
+        chunkIndex += 1;
+      }
+    }
+
+    const metaPayload: DataArchiveMetadata & { createdAt: ReturnType<typeof serverTimestamp> } = {
+      id: archiveId,
+      label: safeLabel,
+      notes: safeNotes,
+      reset_type: params.resetType,
+      scopes: uniqueScopes,
+      counts,
+      total_records: totalRecords,
+      chunk_count: chunkWrites.length,
+      created_by_uid: uid,
+      created_by_name: clip(params.actor.full_name, 120) || 'Admin',
+      created_at: nowIso,
+      createdAt: serverTimestamp(),
+    };
+
+    try {
+      await setDoc(doc(db, 'data_archives', archiveId), metaPayload);
+      for (const ch of chunkWrites) {
+        await setDoc(doc(db, 'data_archives', archiveId, 'chunks', ch.id), {
+          id: ch.id,
+          archive_id: archiveId,
+          collection_name: ch.collection_name,
+          chunk_index: ch.chunk_index,
+          record_count: ch.record_count,
+          payload_json: ch.payload_json,
+          createdAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `data_archives/${archiveId}`);
+    }
+
+    // 2. Archive committed cleanly — now batch-delete selected live records
+    params.onProgress?.('clearing');
+    try {
+      const BATCH_LIMIT = 350;
+      for (let i = 0; i < deleteTargets.length; i += BATCH_LIMIT) {
+        const slice = deleteTargets.slice(i, i + BATCH_LIMIT);
+        const batch = writeBatch(db);
+        for (const t of slice) {
+          batch.delete(doc(db, t.path, t.id));
+        }
+        await batch.commit();
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, 'system_reset');
+    }
+
+    // 3. Always leave a fresh audit log referencing the preserved archive
+    await this.logAuditEvent({
+      staff_id: uid,
+      staff_name: clip(params.actor.full_name, 120) || 'Admin',
+      action: 'SYSTEM_DATA_RESET',
+      entity_type: 'data_archives',
+      entity_id: archiveId,
+      details: `${safeLabel} (${uniqueScopes.join(', ')}) — ${totalRecords} records archived & cleared`,
+    }).catch(() => undefined);
+
+    broadcastDataMutation(
+      'system_reset',
+      params.actor.full_name,
+      `System data reset & archived (${totalRecords} records)`,
+      `Taarifa zimehifadhiwa na kurisetwa (rekodi ${totalRecords})`
+    );
+
+    const { createdAt: _omit, ...plainMeta } = metaPayload;
+    void _omit;
+    return plainMeta;
+  },
+
+  async restoreDataArchive(params: {
+    actor: StaffUser;
+    archiveId: string;
+    scopes?: ResetScopeKey[];
+    onProgress?: (step: string) => void;
+  }): Promise<number> {
+    const uid = auth.currentUser?.uid;
+    if (!uid) throw new Error('Authentication required.');
+
+    params.onProgress?.('loading');
+    const full = await this.loadDataArchive(params.archiveId);
+    const chosenScopes =
+      params.scopes && params.scopes.length > 0 ? params.scopes : full.scopes;
+    const colsToRestore = resolveCollectionsForScopes(chosenScopes);
+
+    const needsCreatedAt = new Set<ArchiveCollectionName>([
+      'categories',
+      'suppliers',
+      'products',
+      'customers',
+      'sales',
+      'sale_items',
+      'sale_returns',
+      'cash_shifts',
+      'debt_payments',
+      'purchase_orders',
+      'expenses',
+      'customer_orders',
+      'order_messages',
+      'member_sms_threads',
+      'member_sms_messages',
+      'audit_logs',
+    ]);
+    const needsUpdatedAt = new Set<ArchiveCollectionName>([
+      'categories',
+      'suppliers',
+      'products',
+      'storefront_products',
+      'product_images',
+      'customers',
+      'sales',
+      'cash_shifts',
+      'purchase_orders',
+      'expenses',
+      'customer_orders',
+      'member_sms_threads',
+    ]);
+
+    params.onProgress?.('restoring');
+    let restoredCount = 0;
+
+    try {
+      for (const colName of colsToRestore) {
+        const rows = full.data[colName] || [];
+        if (rows.length === 0) continue;
+
+        const BATCH_LIMIT =
+          colName === 'product_images' ? 20 : colName === 'member_sms_messages' ? 50 : 250;
+        for (let i = 0; i < rows.length; i += BATCH_LIMIT) {
+          const slice = rows.slice(i, i + BATCH_LIMIT);
+          const batch = writeBatch(db);
+          let hasOp = false;
+
+          for (const rawRow of slice) {
+            const cleaned = stripTimestamps(rawRow);
+            const recId = String(cleaned.id || '');
+            if (!recId) continue;
+
+            const payload: Record<string, unknown> = { ...cleaned };
+            if (needsCreatedAt.has(colName)) payload.createdAt = serverTimestamp();
+            if (needsUpdatedAt.has(colName)) payload.updatedAt = serverTimestamp();
+
+            let targetRef;
+            if (colName === 'order_messages') {
+              const orderId = String(cleaned.order_id || '');
+              if (!orderId) continue;
+              targetRef = doc(db, 'customer_orders', orderId, 'messages', recId);
+            } else if (colName === 'member_sms_messages') {
+              const threadId = String(cleaned.thread_id || '');
+              if (!threadId) continue;
+              targetRef = doc(db, 'member_sms_threads', threadId, 'messages', recId);
+            } else {
+              targetRef = doc(db, colName, recId);
+            }
+
+            batch.set(targetRef, payload);
+            hasOp = true;
+            restoredCount += 1;
+          }
+
+          if (hasOp) {
+            await batch.commit();
+          }
+        }
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `data_archives/${params.archiveId}/restore`);
+    }
+
+    await this.logAuditEvent({
+      staff_id: uid,
+      staff_name: clip(params.actor.full_name, 120) || 'Admin',
+      action: 'SYSTEM_ARCHIVE_RESTORED',
+      entity_type: 'data_archives',
+      entity_id: params.archiveId,
+      details: `Restored ${restoredCount} records from archive "${full.label}"`,
+    }).catch(() => undefined);
+
+    broadcastDataMutation(
+      'system_restore',
+      params.actor.full_name,
+      `Restored ${restoredCount} records from archive`,
+      `Rekodi ${restoredCount} zimerejeshwa kutoka kumbukumbu`
+    );
+
+    return restoredCount;
   },
 };
