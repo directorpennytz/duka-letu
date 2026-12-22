@@ -350,7 +350,6 @@ export type AppModule =
   | 'inventory'
   | 'customers'
   | 'expenses'
-  | 'purchasing'
   | 'users'
   | 'settings'
   | 'downloads'
@@ -419,6 +418,9 @@ export interface CustomerOrder {
   customer_phone: string;
   fulfillment_type?: CustomerOrderFulfillmentType;
   delivery_address: string;
+  delivery_lat?: number | null;
+  delivery_lng?: number | null;
+  delivery_place_id?: string;
   delivery_notes: string;
   items: CustomerOrderItem[];
   total_amount: number;
@@ -429,6 +431,9 @@ export interface CustomerOrder {
   handled_by_uid: string;
   handled_by_name: string;
   received_at: string | null;
+  sale_id?: string;
+  inventory_sale_applied?: boolean;
+  inventory_restored?: boolean;
   staff_unread: number;
   customer_unread: number;
   last_message_at: string | null;

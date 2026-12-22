@@ -1,23 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
-  Check,
   CheckCircle2,
-  Cloud,
-  Copy,
-  Database,
   Eye,
   EyeOff,
-  KeyRound,
-  Lock,
-  ShieldCheck,
 } from 'lucide-react';
-import { SUPABASE_SCHEMA_SQL } from '../data/supabaseSchemaSql';
 import { CURRENCY_CONFIG, getDictionary } from '../i18n/translations';
-import {
-  FIREBASE_PROJECT_ID,
-  FIRESTORE_DATABASE_ID,
-  isFirebaseConfigured,
-} from '../lib/firebase';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   AuditLog,
@@ -35,7 +22,7 @@ interface SettingsModuleProps {
   settings: StoreSettings;
   auditLogs: AuditLog[];
   staffUsers?: StaffUser[];
-  securityStatus: SecurityStatusSummary | null;
+  securityStatus?: SecurityStatusSummary | null;
   canManageSettings: boolean;
   canViewAudit: boolean;
   canChangePassword?: boolean;
@@ -49,7 +36,6 @@ export function SettingsModule({
   settings,
   auditLogs,
   staffUsers = [],
-  securityStatus,
   canManageSettings,
   canViewAudit,
   canChangePassword = true,
@@ -59,7 +45,7 @@ export function SettingsModule({
 }: SettingsModuleProps) {
   const t = getDictionary(lang);
 
-  const [activeTab, setActiveTab] = useState<'store' | 'security' | 'audit' | 'cloud'>(
+  const [activeTab, setActiveTab] = useState<'store' | 'security' | 'audit'>(
     canManageSettings ? 'store' : canChangePassword ? 'security' : 'audit'
   );
   const [form, setForm] = useState<StoreSettings>(settings);
@@ -69,7 +55,6 @@ export function SettingsModule({
   }, [settings]);
 
   const [saving, setSaving] = useState(false);
-  const [copiedSql, setCopiedSql] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -90,17 +75,6 @@ export function SettingsModule({
       onNotify('error', err instanceof Error ? err.message : t.common.errorGeneric);
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleCopySql = async () => {
-    try {
-      await navigator.clipboard.writeText(SUPABASE_SCHEMA_SQL);
-      setCopiedSql(true);
-      onNotify('success', t.settings.sqlCopied);
-      setTimeout(() => setCopiedSql(false), 2500);
-    } catch {
-      onNotify('error', t.common.errorGeneric);
     }
   };
 
@@ -153,7 +127,7 @@ export function SettingsModule({
             {t.settings.tabStore}
           </button>
         )}
-        {(canChangePassword || Boolean(securityStatus)) && (
+        {canChangePassword && (
           <button
             type="button"
             onClick={() => setActiveTab('security')}
@@ -177,19 +151,6 @@ export function SettingsModule({
             }`}
           >
             {t.settings.tabAudit}
-          </button>
-        )}
-        {canManageSettings && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('cloud')}
-            className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-              activeTab === 'cloud'
-                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-            }`}
-          >
-            {t.settings.tabCloud}
           </button>
         )}
       </div>
@@ -361,111 +322,6 @@ export function SettingsModule({
 
       {activeTab === 'security' && (
         <div className="space-y-6 max-w-4xl">
-          {securityStatus && (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
-              <div className="flex items-start gap-3">
-                <ShieldCheck className="h-5 w-5 text-emerald-600 mt-0.5 shrink-0" />
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                    {t.settings.securityOverview.title}
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {t.settings.securityOverview.subtitle}
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5">
-                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    {t.settings.securityOverview.activeSessions}
-                  </div>
-                  <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
-                    {securityStatus.activeSessionsCount}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5">
-                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    {t.settings.securityOverview.lockedAccounts}
-                  </div>
-                  <div className="text-xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400 mt-1">
-                    {securityStatus.lockedAccountsCount}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5">
-                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    {t.settings.securityOverview.failedLogins24h}
-                  </div>
-                  <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
-                    {securityStatus.failedLogins24h}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5">
-                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    {t.settings.securityOverview.idleTimeout}
-                  </div>
-                  <div className="text-xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
-                    {securityStatus.idleLockMinutes}{' '}
-                    <span className="text-xs font-sans font-medium">
-                      {t.settings.securityOverview.minutesUnit}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-                <div className="flex items-center gap-2 rounded-lg border border-emerald-200/80 dark:border-emerald-900/70 bg-emerald-50/50 dark:bg-emerald-950/30 px-3 py-2.5">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {t.settings.securityOverview.passwordHashing}
-                    </div>
-                    <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      {t.settings.securityOverview.hashValue}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 rounded-lg border border-emerald-200/80 dark:border-emerald-900/70 bg-emerald-50/50 dark:bg-emerald-950/30 px-3 py-2.5">
-                  <Lock className="h-4 w-4 text-emerald-600 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {t.settings.securityOverview.sessionStorage}
-                    </div>
-                    <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      {t.settings.securityOverview.memoryOnly}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 rounded-lg border border-emerald-200/80 dark:border-emerald-900/70 bg-emerald-50/50 dark:bg-emerald-950/30 px-3 py-2.5">
-                  <KeyRound className="h-4 w-4 text-emerald-600 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {t.settings.securityOverview.adminSecret}
-                    </div>
-                    <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      {securityStatus.adminPasscodeFromEnv
-                        ? t.settings.securityOverview.fromEnv
-                        : t.settings.securityOverview.claimedAccount}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 rounded-lg border border-emerald-200/80 dark:border-emerald-900/70 bg-emerald-50/50 dark:bg-emerald-950/30 px-3 py-2.5">
-                  <Database className="h-4 w-4 text-emerald-600 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {t.settings.securityOverview.rlsStatus}
-                    </div>
-                    <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      {securityStatus.mode === 'supabase'
-                        ? t.settings.securityOverview.rlsSupabase
-                        : t.settings.securityOverview.rlsServer}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
           {canChangePassword && (
             <form
               onSubmit={handlePasswordSubmit}
@@ -633,79 +489,6 @@ export function SettingsModule({
                 ))}
               </tbody>
             </table>
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'cloud' && canManageSettings && (
-        <div className="space-y-4">
-          {isFirebaseConfigured && (
-            <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-white dark:bg-slate-900 p-6 space-y-4">
-              <div className="flex items-start gap-3">
-                <Cloud className="h-5 w-5 text-emerald-600 mt-0.5 shrink-0" />
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                    {t.settings.firebaseConnectedTitle}
-                  </h2>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                    {t.settings.firebaseConnectedDesc}
-                  </p>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5">
-                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    {t.settings.firebaseProjectLabel}
-                  </div>
-                  <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-1 break-all">
-                    {FIREBASE_PROJECT_ID}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5">
-                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    {t.settings.firebaseDatabaseLabel}
-                  </div>
-                  <div className="font-mono font-semibold text-emerald-700 dark:text-emerald-400 mt-1 break-all">
-                    {FIRESTORE_DATABASE_ID}
-                  </div>
-                </div>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {t.settings.firebaseAuthNote}
-              </p>
-            </div>
-          )}
-
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div className="flex items-start gap-3">
-                {isSupabaseConfigured ? (
-                  <Cloud className="h-5 w-5 text-emerald-600 mt-0.5 shrink-0" />
-                ) : (
-                  <Database className="h-5 w-5 text-amber-600 mt-0.5 shrink-0" />
-                )}
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                    {t.settings.cloudTitle}
-                  </h2>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                    {isSupabaseConfigured ? t.settings.cloudConnected : t.settings.cloudDisconnected}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleCopySql}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap self-start"
-              >
-                {copiedSql ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{t.settings.copySql}</span>
-              </button>
-            </div>
-
-            <pre className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-950 text-slate-100 p-4 text-xs font-mono overflow-x-auto max-h-96">
-              {SUPABASE_SCHEMA_SQL}
-            </pre>
           </div>
         </div>
       )}

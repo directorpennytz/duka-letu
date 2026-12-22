@@ -78,6 +78,15 @@ service cloud.firestore {
       return !(field in data) || (data[field] is bool);
     }
 
+    function isOptAvatarDataUrl(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || data[field] == ''
+        || (data[field] is string
+          && data[field].size() <= maxLen
+          && data[field].matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
+
     function isAllowedRole(r) {
       return r in ['admin', 'accountant', 'inventory_registrar', 'cashier', 'expense_recorder'];
     }
@@ -141,7 +150,7 @@ service cloud.firestore {
         && (!('sex' in d) || d.sex in ['', 'male', 'female', 'other'])
         && (!('age' in d) || d.age == null || (d.age is number && d.age >= 16 && d.age <= 120))
         && isOptString(d, 'date_of_birth', 20)
-        && isOptString(d, 'avatar_url', 200000)
+        && isOptAvatarDataUrl(d, 'avatar_url', 200000)
         && isOptString(d, 'address', 240)
         && isOptString(d, 'bio', 300)
         && isOptString(d, 'emergency_contact', 120)
@@ -369,7 +378,7 @@ service cloud.firestore {
         && d.role is string && isAllowedRole(d.role)
         && d.module is string && d.module in [
           'dashboard', 'pos', 'sales', 'orders', 'inventory',
-          'customers', 'expenses', 'purchasing', 'users', 'settings', 'downloads', 'profile', 'members_sms'
+          'customers', 'expenses', 'users', 'settings', 'downloads', 'profile', 'members_sms'
         ]
         && d.is_online is bool
         && d.updatedAt is timestamp;
@@ -425,6 +434,9 @@ service cloud.firestore {
         && d.customer_phone is string && d.customer_phone.size() > 0 && d.customer_phone.size() <= 40
         && (!('fulfillment_type' in d) || d.fulfillment_type in ['delivery', 'pickup'])
         && d.delivery_address is string && d.delivery_address.size() > 0 && d.delivery_address.size() <= 240
+        && isOptNumber(d, 'delivery_lat', -90, 90)
+        && isOptNumber(d, 'delivery_lng', -180, 180)
+        && isOptString(d, 'delivery_place_id', 160)
         && isOptString(d, 'delivery_notes', 400)
         && d.items is list && d.items.size() > 0 && d.items.size() <= 50 && d.items[0] is map
         && d.total_amount is number && d.total_amount > 0 && d.total_amount <= 10000000000
@@ -435,6 +447,9 @@ service cloud.firestore {
         && isOptString(d, 'handled_by_uid', 128)
         && isOptString(d, 'handled_by_name', 120)
         && isOptString(d, 'received_at', 40)
+        && isOptString(d, 'sale_id', 128)
+        && (!('inventory_sale_applied' in d) || d.inventory_sale_applied is bool)
+        && (!('inventory_restored' in d) || d.inventory_restored is bool)
         && d.staff_unread is number && d.staff_unread >= 0 && d.staff_unread <= 10000
         && d.customer_unread is number && d.customer_unread >= 0 && d.customer_unread <= 10000
         && isOptString(d, 'last_message_at', 40)
@@ -460,7 +475,7 @@ service cloud.firestore {
       return d.id is string && isValidId(d.id)
         && d.full_name is string && d.full_name.size() > 0 && d.full_name.size() <= 120
         && d.role is string && isAllowedRole(d.role)
-        && isOptString(d, 'avatar_url', 200000)
+        && isOptAvatarDataUrl(d, 'avatar_url', 200000)
         && d.is_active is bool
         && d.updatedAt is timestamp;
     }
@@ -497,7 +512,7 @@ service cloud.firestore {
         && d.sender_uid is string && isValidId(d.sender_uid)
         && d.sender_name is string && d.sender_name.size() > 0 && d.sender_name.size() <= 120
         && d.sender_role is string && isAllowedRole(d.sender_role)
-        && isOptString(d, 'sender_avatar_url', 200000)
+        && isOptAvatarDataUrl(d, 'sender_avatar_url', 200000)
         && d.recipient_uid is string && isValidId(d.recipient_uid)
         && d.recipient_uid != d.sender_uid
         && d.sender_uid in d.participants
@@ -511,7 +526,7 @@ service cloud.firestore {
           || (d.message_type == 'voice'
             && d.text is string && d.text.size() == 0
             && d.voice_data_url is string && d.voice_data_url.size() > 20 && d.voice_data_url.size() <= 450000
-            && d.voice_data_url.matches('^data:audio/.*')
+            && d.voice_data_url.matches('^data:audio/(webm|mp4|ogg|mpeg|wav|aac)(;[a-zA-Z0-9=\\-\\s]+)?;base64,[A-Za-z0-9+/=]+$')
             && d.voice_duration_sec is number && d.voice_duration_sec >= 1 && d.voice_duration_sec <= 120)
         )
         && isOptString(d, 'created_at', 40)
@@ -569,7 +584,9 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     match /staff_users/{uid} {
       allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin() || hasPerm('users.manage'));
-      allow list: if isVerified() && (isAdmin() || hasPerm('users.manage') || resource.data.auth_user_id == request.auth.uid);
+      allow list: if isVerified()
+        && request.query.limit <= 500
+        && (isAdmin() || hasPerm('users.manage') || resource.data.auth_user_id == request.auth.uid);
 
       allow create: if isVerified()
         && isValidId(uid)
@@ -596,7 +613,7 @@ service cloud.firestore {
             && incoming().is_active == true
             && incoming().is_protected == true)
           // Admin / users.manage directly registering a new staff account with exact email & password
-          || ((isAdmin() || hasPerm('users.manage'))
+          || ((isAdmin() || (hasPerm('users.manage') && incoming().role != 'admin' && !incoming().permissions.hasAny(['users.manage', 'roles.manage', 'settings.manage'])))
             && incoming().is_protected == false
             && request.auth.uid != uid)
           // Pre-registered Staff claiming their exact Admin-issued invite
@@ -619,15 +636,19 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Admin / users.manage (cannot deactivate or demote protected admin)
-          ((isAdmin() || hasPerm('users.manage'))
+          // Tier 1: Admin / users.manage (cannot deactivate/demote protected admin or escalate to admin)
+          ((isAdmin() || (hasPerm('users.manage')
+              && existing().role != 'admin'
+              && incoming().role != 'admin'
+              && !incoming().permissions.hasAny(['users.manage', 'roles.manage', 'settings.manage'])))
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'full_name', 'phone', 'role', 'permissions', 'is_active', 'last_login_at', 'updatedAt'
             ])
             && (!existing().is_protected || (incoming().role == 'admin' && incoming().is_active == true))
             && (request.auth.uid != uid || incoming().is_active == true))
-          // Tier 2: Owner updates own personal profile fields only (never role/permissions/status/email)
+          // Tier 2: Active owner updates own personal profile fields only (never role/permissions/status/email)
           || (request.auth.uid == uid
+            && existing().is_active == true
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'full_name', 'phone', 'sex', 'age', 'date_of_birth', 'avatar_url',
               'address', 'bio', 'emergency_contact', 'last_login_at', 'updatedAt'
@@ -636,7 +657,7 @@ service cloud.firestore {
 
       allow delete: if isVerified()
         && isValidId(uid)
-        && (isAdmin() || hasPerm('users.manage'))
+        && (isAdmin() || (hasPerm('users.manage') && existing().role != 'admin'))
         && !existing().is_protected
         && request.auth.uid != uid;
     }
@@ -650,6 +671,7 @@ service cloud.firestore {
         && (isAdmin() || hasPerm('users.manage') || inviteId == emailKey(request.auth.token.email));
 
       allow list: if isVerified()
+        && request.query.limit <= 500
         && (isAdmin() || hasPerm('users.manage') || resource.data.email == request.auth.token.email);
 
       allow create: if isVerified()
@@ -668,7 +690,7 @@ service cloud.firestore {
           'id', 'full_name', 'email', 'phone', 'role', 'permissions',
           'is_active', 'created_by', 'created_at', 'createdAt', 'updatedAt'
         ])
-        && (isAdmin() || hasPerm('users.manage'));
+        && (isAdmin() || (hasPerm('users.manage') && incoming().role != 'admin' && !incoming().permissions.hasAny(['users.manage', 'roles.manage', 'settings.manage'])));
 
       allow update: if isVerified()
         && isValidId(inviteId)
@@ -681,9 +703,9 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'full_name', 'phone', 'role', 'permissions', 'is_active', 'updatedAt'
         ])
-        && (isAdmin() || hasPerm('users.manage'));
+        && (isAdmin() || (hasPerm('users.manage') && existing().role != 'admin' && incoming().role != 'admin' && !incoming().permissions.hasAny(['users.manage', 'roles.manage', 'settings.manage'])));
 
-      allow delete: if isVerified() && isValidId(inviteId) && (isAdmin() || hasPerm('users.manage'));
+      allow delete: if isVerified() && isValidId(inviteId) && (isAdmin() || (hasPerm('users.manage') && existing().role != 'admin'));
     }
 
     // -------------------------------------------------------------------------
@@ -790,8 +812,8 @@ service cloud.firestore {
           || (hasPerm('pos.sell')
             && incoming().stock_quantity <= existing().stock_quantity
             && incoming().diff(existing()).affectedKeys().hasOnly(['stock_quantity', 'updatedAt']))
-          // Tier 2b: Refund restock or Purchasing PO receipt (stock quantity only)
-          || ((hasPerm('pos.void') || hasPerm('purchasing.manage'))
+          // Tier 2b: Refund restock, Customer Order stock sync, or PO receipt (stock quantity only)
+          || ((hasPerm('pos.void') || hasPerm('purchasing.manage') || hasPerm('orders.manage'))
             && incoming().diff(existing()).affectedKeys().hasOnly(['stock_quantity', 'updatedAt']))
         );
 
@@ -849,7 +871,7 @@ service cloud.firestore {
       allow get: if isVerified() && isValidId(saleId) && (
         isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('finance.view_profit') || existing().staff_id == request.auth.uid
       );
-      allow list: if isVerified() && (
+      allow list: if isVerified() && request.query.limit <= 500 && (
         isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('finance.view_profit') || resource.data.staff_id == request.auth.uid
       );
 
@@ -872,7 +894,7 @@ service cloud.firestore {
           'balance_due', 'refunded_amount', 'payment_method', 'payment_status', 'notes',
           'created_at', 'createdAt', 'updatedAt'
         ])
-        && (isAdmin() || hasPerm('pos.sell'));
+        && (isAdmin() || hasPerm('pos.sell') || hasPerm('orders.manage'));
 
       allow update: if isVerified()
         && isValidId(saleId)
@@ -883,7 +905,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (existing().payment_status != 'refunded' || isAdmin())
         && (incoming().refunded_amount >= existing().refunded_amount || isAdmin())
-        && (isAdmin() || hasPerm('pos.void'))
+        && (isAdmin() || hasPerm('pos.void') || hasPerm('orders.manage'))
         && incoming().diff(existing()).affectedKeys().hasOnly(['refunded_amount', 'payment_status', 'updatedAt']);
 
       allow delete: if false;
@@ -894,10 +916,10 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     match /sale_items/{itemId} {
       allow get: if isVerified() && isValidId(itemId) && (
-        isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('finance.view_profit') || existing().staff_id == request.auth.uid
+        isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('finance.view_profit') || hasPerm('orders.manage') || existing().staff_id == request.auth.uid
       );
-      allow list: if isVerified() && (
-        isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('finance.view_profit') || resource.data.staff_id == request.auth.uid
+      allow list: if isVerified() && request.query.limit <= 1000 && (
+        isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('finance.view_profit') || hasPerm('orders.manage') || resource.data.staff_id == request.auth.uid
       );
 
       allow create: if isVerified()
@@ -915,7 +937,7 @@ service cloud.firestore {
           'id', 'sale_id', 'product_id', 'staff_id', 'product_name_en', 'product_name_sw',
           'sku', 'quantity', 'returned_quantity', 'unit_price', 'discount_amount', 'line_total', 'createdAt'
         ])
-        && (isAdmin() || hasPerm('pos.sell'))
+        && (isAdmin() || hasPerm('pos.sell') || hasPerm('orders.manage'))
         && existsAfter(/databases/$(database)/documents/sales/$(incoming().sale_id));
 
       allow update: if isVerified()
@@ -925,7 +947,7 @@ service cloud.firestore {
         && incoming().sale_id == existing().sale_id
         && incoming().createdAt == existing().createdAt
         && (incoming().returned_quantity >= existing().returned_quantity || isAdmin())
-        && (isAdmin() || hasPerm('pos.void'))
+        && (isAdmin() || hasPerm('pos.void') || hasPerm('orders.manage'))
         && incoming().diff(existing()).affectedKeys().hasOnly(['returned_quantity']);
 
       allow delete: if false;
@@ -938,7 +960,7 @@ service cloud.firestore {
       allow get: if isVerified() && isValidId(returnId) && (
         isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('pos.void') || existing().staff_id == request.auth.uid
       );
-      allow list: if isVerified() && (
+      allow list: if isVerified() && request.query.limit <= 500 && (
         isAdmin() || hasPerm('sales.view') || hasPerm('finance.reports') || hasPerm('pos.void') || resource.data.staff_id == request.auth.uid
       );
 
@@ -969,7 +991,7 @@ service cloud.firestore {
       allow get: if isVerified() && isValidId(shiftId) && (
         isAdmin() || hasPerm('finance.reports') || hasPerm('finance.view_profit') || hasPerm('sales.view') || existing().staff_id == request.auth.uid
       );
-      allow list: if isVerified() && (
+      allow list: if isVerified() && request.query.limit <= 500 && (
         isAdmin() || hasPerm('finance.reports') || hasPerm('finance.view_profit') || hasPerm('sales.view') || resource.data.staff_id == request.auth.uid
       );
 
@@ -1029,7 +1051,7 @@ service cloud.firestore {
       allow get: if isVerified() && isValidId(paymentId) && (
         isAdmin() || hasPerm('customers.manage') || hasPerm('finance.reports') || existing().staff_id == request.auth.uid
       );
-      allow list: if isVerified() && (
+      allow list: if isVerified() && request.query.limit <= 500 && (
         isAdmin() || hasPerm('customers.manage') || hasPerm('finance.reports') || resource.data.staff_id == request.auth.uid
       );
 
@@ -1104,7 +1126,7 @@ service cloud.firestore {
       allow get: if isVerified() && isValidId(expenseId) && (
         isAdmin() || hasPerm('expenses.view_all') || hasPerm('finance.view_profit') || hasPerm('finance.reports') || existing().staff_id == request.auth.uid
       );
-      allow list: if isVerified() && (
+      allow list: if isVerified() && request.query.limit <= 500 && (
         isAdmin() || hasPerm('expenses.view_all') || hasPerm('finance.view_profit') || hasPerm('finance.reports') || resource.data.staff_id == request.auth.uid
       );
 
@@ -1274,7 +1296,7 @@ service cloud.firestore {
               'category_name_en', 'category_name_sw', 'selling_price',
               'stock_quantity', 'unit', 'is_active', 'updatedAt'
             ]))
-          || ((hasPerm('pos.sell') || hasPerm('pos.void') || hasPerm('purchasing.manage'))
+          || ((hasPerm('pos.sell') || hasPerm('pos.void') || hasPerm('purchasing.manage') || hasPerm('orders.manage'))
             && incoming().diff(existing()).affectedKeys().hasOnly(['stock_quantity', 'updatedAt']))
         );
 
@@ -1366,7 +1388,8 @@ service cloud.firestore {
         ])
         && incoming().keys().hasOnly([
           'id', 'order_number', 'customer_uid', 'customer_name', 'customer_phone',
-          'fulfillment_type', 'delivery_address', 'delivery_notes', 'items', 'total_amount', 'currency_code',
+          'fulfillment_type', 'delivery_address', 'delivery_lat', 'delivery_lng', 'delivery_place_id',
+          'delivery_notes', 'items', 'total_amount', 'currency_code',
           'status', 'staff_note', 'rejection_reason', 'handled_by_uid', 'handled_by_name',
           'received_at', 'staff_unread', 'customer_unread', 'last_message_at',
           'last_message_preview', 'created_at', 'updated_at', 'createdAt', 'updatedAt'
@@ -1394,11 +1417,15 @@ service cloud.firestore {
               'staff_unread', 'customer_unread', 'last_message_at',
               'last_message_preview', 'updated_at', 'updatedAt'
             ]))
-          // Staff managing order workflow
+          // Staff managing order workflow (terminal state lock + monotonic stock/sale link)
           || ((isAdmin() || hasPerm('orders.manage'))
+            && (!(existing().status in ['completed', 'rejected']) || isAdmin())
+            && (!('inventory_sale_applied' in existing()) || existing().inventory_sale_applied != true || incoming().inventory_sale_applied == true || isAdmin())
+            && (!('sale_id' in existing()) || existing().sale_id == null || existing().sale_id == '' || incoming().sale_id == existing().sale_id || isAdmin())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'staff_note', 'rejection_reason', 'handled_by_uid',
-              'handled_by_name', 'received_at', 'updated_at', 'updatedAt'
+              'handled_by_name', 'received_at', 'sale_id', 'inventory_sale_applied',
+              'inventory_restored', 'updated_at', 'updatedAt'
             ]))
           // Staff with chat permission updating unread/last-message metadata
           || ((isAdmin() || hasPerm('customers.chat'))
@@ -1500,7 +1527,10 @@ service cloud.firestore {
       allow get: if isVerified()
         && isValidId(threadId)
         && isActiveStaff()
-        && (resource == null || (request.auth.uid in resource.data.participants));
+        && (
+          (resource == null && threadId.matches('^(' + request.auth.uid + '__.*|.*__' + request.auth.uid + ')$'))
+          || (resource != null && request.auth.uid in resource.data.participants)
+        );
       allow list: if isVerified()
         && isActiveStaff()
         && request.query.limit <= 200
@@ -1573,7 +1603,9 @@ service cloud.firestore {
             'id', 'thread_id', 'participants', 'sender_uid', 'sender_name', 'sender_role',
             'sender_avatar_url', 'recipient_uid', 'message_type', 'text', 'voice_data_url',
             'voice_duration_sec', 'created_at', 'createdAt'
-          ]);
+          ])
+          && (isAdmin() || (hasStaffDoc() && incoming().sender_role == get(staffPath()).data.role))
+          && exists(/databases/$(database)/documents/staff_directory/$(incoming().recipient_uid));
 
         allow update, delete: if false;
       }

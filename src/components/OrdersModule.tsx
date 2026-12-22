@@ -4,8 +4,10 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  ExternalLink,
   MapPin,
   MessageSquare,
+  Navigation,
   Phone,
   Truck,
   X,
@@ -20,6 +22,7 @@ import {
   StaffUser,
 } from '../types/database';
 import { formatQuantity } from '../utils/unitHelpers';
+import { DeliveryMapPreview } from './DeliveryMapPreview';
 import { OrderChatPanel } from './OrderChatPanel';
 import { StaffVerifiedBadge } from './StaffVerifiedBadge';
 
@@ -30,6 +33,7 @@ interface OrdersModuleProps {
   staffUsers?: StaffUser[];
   canManage: boolean;
   canChat: boolean;
+  onOrderProcessed?: () => Promise<void> | void;
   onNotify: (type: 'success' | 'error' | 'info', message: string) => void;
 }
 
@@ -42,6 +46,7 @@ export function OrdersModule({
   staffUsers = [],
   canManage,
   canChat,
+  onOrderProcessed,
   onNotify,
 }: OrdersModuleProps) {
   const t = getDictionary(lang);
@@ -94,6 +99,7 @@ export function OrdersModule({
     setUpdatingId(order.id);
     try {
       await firestoreRepository.updateOrderStatus(order.id, nextStatus, currentStaff, opts);
+      await onOrderProcessed?.();
       onNotify(
         'success',
         t.orders.statusUpdated.replace('{status}', getOrderStatusLabel(order, nextStatus))
@@ -372,6 +378,37 @@ export function OrdersModule({
                         {selectedOrder.delivery_notes}
                       </div>
                     </div>
+                  )}
+
+                  {/* Interactive Google Maps Drop-off Pin + Directions for Delivery Rider */}
+                  {selectedOrder.fulfillment_type !== 'pickup' && (
+                    selectedOrder.delivery_lat != null && selectedOrder.delivery_lng != null ? (
+                      <DeliveryMapPreview
+                        lang={lang}
+                        lat={selectedOrder.delivery_lat}
+                        lng={selectedOrder.delivery_lng}
+                        address={selectedOrder.delivery_address}
+                        customerName={selectedOrder.customer_name}
+                      />
+                    ) : (
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="text-xs text-slate-600 dark:text-slate-300">
+                          {t.orders.mapNoPinHint}
+                        </div>
+                        <a
+                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                            selectedOrder.delivery_address
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/40 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 transition-colors shrink-0"
+                        >
+                          <Navigation className="h-3.5 w-3.5" />
+                          <span>{t.orders.mapSearchAddress}</span>
+                          <ExternalLink className="h-3 w-3 opacity-80" />
+                        </a>
+                      </div>
+                    )
                   )}
 
                   {/* Items List */}

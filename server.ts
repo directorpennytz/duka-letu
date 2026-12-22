@@ -334,6 +334,7 @@ function hashPassword(password: string): string {
 }
 
 function verifyPassword(password: string, storedHash: string): boolean {
+  if (typeof password !== 'string' || password.length === 0 || password.length > 128) return false;
   if (!storedHash || !storedHash.includes(':')) return false;
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
@@ -379,6 +380,55 @@ function cleanInt(val: unknown, min = 0, max = 1_000_000_000): number {
 
 function safeId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID()}`;
+}
+
+const PARAM_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const ALLOWED_CLIENT_AUDIT_ACTIONS = new Set([
+  'EXPORT_PDF',
+  'EXPORT_CSV',
+  'PRINT_RECEIPT',
+  'ACCESS_DENIED',
+  'MODULE_VIEW',
+]);
+const MAX_RATE_LIMIT_ENTRIES = 5000;
+const API_WINDOW_MS = 60 * 1000;
+const API_MAX_REQ_PER_WINDOW = 180;
+const apiRequestCounters = new Map<string, { count: number; resetAt: number }>();
+
+function isValidParamId(val: unknown): val is string {
+  return typeof val === 'string' && PARAM_ID_RE.test(val);
+}
+
+function pruneMapCap<K, V>(map: Map<K, V>, maxEntries: number): void {
+  if (map.size <= maxEntries) return;
+  const excess = map.size - maxEntries;
+  let removed = 0;
+  for (const key of map.keys()) {
+    map.delete(key);
+    removed += 1;
+    if (removed >= excess) break;
+  }
+}
+
+function checkApiRateLimit(ip: string): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const bucket = apiRequestCounters.get(ip);
+  if (!bucket || now >= bucket.resetAt) {
+    if (apiRequestCounters.size >= MAX_RATE_LIMIT_ENTRIES) {
+      for (const [k, v] of apiRequestCounters.entries()) {
+        if (now >= v.resetAt) apiRequestCounters.delete(k);
+      }
+      pruneMapCap(apiRequestCounters, MAX_RATE_LIMIT_ENTRIES - 1);
+    }
+    apiRequestCounters.set(ip, { count: 1, resetAt: now + API_WINDOW_MS });
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  bucket.count += 1;
+  if (bucket.count > API_MAX_REQ_PER_WINDOW) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) };
+  }
+  return { allowed: true, retryAfterSec: 0 };
 }
 
 function daysAgoIso(days: number, hour = 11): string {
@@ -669,6 +719,14 @@ function recordLoginFailure(key: string): boolean {
   const now = Date.now();
   const existing = rateLimits.get(key);
   if (!existing || now - existing.firstFailureAt > LOCKOUT_DURATION_MS) {
+    if (rateLimits.size >= MAX_RATE_LIMIT_ENTRIES) {
+      for (const [k, v] of rateLimits.entries()) {
+        if (v.lockedUntil <= now && now - v.firstFailureAt > LOCKOUT_DURATION_MS) {
+          rateLimits.delete(k);
+        }
+      }
+      pruneMapCap(rateLimits, MAX_RATE_LIMIT_ENTRIES - 1);
+    }
     rateLimits.set(key, { failures: 1, firstFailureAt: now, lockedUntil: 0 });
     return false;
   }
@@ -836,6 +894,8 @@ function isAdminSetupRequired(): boolean {
 
 function createServerApp() {
   const app = express();
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const isProd = process.env.NODE_ENV === 'production' || fs.existsSync(path.join(distDir, 'index.html'));
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
@@ -843,9 +903,13 @@ function createServerApp() {
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(), payment=(), usb=()');
     res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://maps.googleapis.com https://maps.gstatic.com https://*.firebaseapp.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://maps.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https: wss:; object-src 'none'; base-uri 'self'; form-action 'self';"
+    );
     if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
@@ -856,17 +920,57 @@ function createServerApp() {
     next();
   });
 
-  app.use(express.json({ limit: '256kb' }));
-
-  // Block direct access to hidden/internal paths
+  // Block direct access to hidden/internal paths and encoded traversal
   app.use((req, res, next) => {
-    const p = req.path.toLowerCase();
-    if (p.includes('/.data') || p.includes('/.env') || p.includes('/.git') || p === '/server.ts') {
+    let decoded = '';
+    try {
+      decoded = decodeURIComponent(req.path).toLowerCase();
+    } catch {
+      res.status(400).end();
+      return;
+    }
+    const normalized = path.posix.normalize(decoded);
+    const blockedPrefixes = [
+      '/.data',
+      '/.env',
+      '/.git',
+      '/server.ts',
+      '/firestore.rules',
+      '/firebase-blueprint.json',
+      '/firebase-applet-config.json',
+      '/security_spec.md',
+      '/walkthrough.md',
+      '/package.json',
+      '/bun.lock',
+      '/tsconfig.json',
+      '/vite.config.ts',
+      '/eslint.config.mjs',
+    ];
+    if (
+      decoded.includes('..') ||
+      decoded.includes('\0') ||
+      /\/\.[^/]/.test(decoded) ||
+      blockedPrefixes.some((b) => normalized === b || normalized.startsWith(`${b}/`)) ||
+      (isProd && (normalized === '/src' || normalized.startsWith('/src/')))
+    ) {
       res.status(404).end();
       return;
     }
     next();
   });
+
+  // Global per-IP rate limiting for API routes
+  app.use('/api', (req, res, next) => {
+    const rl = checkApiRateLimit(getClientIp(req));
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSec));
+      res.status(429).json({ error: 'RATE_LIMITED', retryAfterSec: rl.retryAfterSec });
+      return;
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: '256kb' }));
 
   // =========================================================
   // AUTH ROUTES (Closed Registration + First-Run Admin Claim)
@@ -874,8 +978,6 @@ function createServerApp() {
   app.get('/api/auth/status', (_req, res) => {
     res.json({
       needsSetup: isAdminSetupRequired(),
-      defaultEmail: ENV_ADMIN_EMAIL,
-      envManaged: Boolean(ENV_ADMIN_HASH),
     });
   });
 
@@ -895,7 +997,7 @@ function createServerApp() {
     const fullName = cleanStr(req.body?.fullName, 120) || 'Super Admin';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-    if (!email || !email.includes('@') || !isStrongPassword(password)) {
+    if (!email || !EMAIL_RE.test(email) || !isStrongPassword(password)) {
       recordLoginFailure(`setup:${ip}`);
       res.status(400).json({ error: 'WEAK_PASSWORD_OR_INVALID_EMAIL' });
       return;
@@ -974,7 +1076,7 @@ function createServerApp() {
       return;
     }
 
-    if (!email || !password) {
+    if (!email || !password || password.length > 128) {
       res.status(401).json({ error: 'INVALID_CREDENTIALS' });
       return;
     }
@@ -991,7 +1093,7 @@ function createServerApp() {
       }
     } else {
       // Perform dummy scrypt work to mitigate timing-based account enumeration
-      crypto.scryptSync(password, '0123456789abcdef0123456789abcdef', 64);
+      crypto.scryptSync(password.slice(0, 128), '0123456789abcdef0123456789abcdef', 64);
     }
 
     if (!user || !passwordMatches) {
@@ -1058,7 +1160,11 @@ function createServerApp() {
   });
 
   app.post('/api/audit', requireAuth, (req: AuthedRequest, res) => {
-    const action = cleanStr(req.body?.action, 64) || 'EVENT';
+    const action = cleanStr(req.body?.action, 64).toUpperCase();
+    if (!ALLOWED_CLIENT_AUDIT_ACTIONS.has(action)) {
+      res.status(400).json({ error: 'INVALID_AUDIT_ACTION' });
+      return;
+    }
     const entityType = cleanStr(req.body?.entity_type, 64) || 'app';
     const entityId = cleanStr(req.body?.entity_id, 120);
     const details = cleanStr(req.body?.details, 350);
@@ -1097,7 +1203,10 @@ function createServerApp() {
 
   // Security overview & self password change
   app.get('/api/security/status', requireAuth, (req: AuthedRequest, res) => {
-    if (!requirePerm(req, res, 'settings.manage', 'audit.view')) return;
+    if (req.authUser!.role !== 'admin') {
+      res.status(403).json({ error: 'FORBIDDEN' });
+      return;
+    }
     pruneExpiredSessions();
     const now = Date.now();
     const dayAgo = now - 24 * 60 * 60 * 1000;
@@ -1112,10 +1221,7 @@ function createServerApp() {
       activeSessionsCount: sessions.size,
       lockedAccountsCount: lockedCount,
       failedLogins24h: failed24h,
-      adminPasscodeFromEnv: Boolean(ENV_ADMIN_HASH),
-      scryptHashingEnabled: true,
       idleLockMinutes: store.store_settings.idle_lock_minutes,
-      rlsRequired: false,
     });
   });
 
@@ -1133,7 +1239,7 @@ function createServerApp() {
     }
     const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
     const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
-    if (!verifyPassword(currentPassword, user.password_hash)) {
+    if (currentPassword.length > 128 || !verifyPassword(currentPassword, user.password_hash)) {
       res.status(401).json({ error: 'INVALID_CREDENTIALS' });
       return;
     }
@@ -1312,6 +1418,10 @@ function createServerApp() {
   // =========================================================
   app.post('/api/sales/:id/refund', requireAuth, (req: AuthedRequest, res) => {
     if (!requirePerm(req, res, 'pos.void')) return;
+    if (!isValidParamId(req.params.id)) {
+      res.status(400).json({ error: 'INVALID_ID' });
+      return;
+    }
     const user = req.authUser!;
     const sale = store.sales.find((s) => s.id === req.params.id);
     if (!sale) {
@@ -1458,6 +1568,10 @@ function createServerApp() {
 
   app.post('/api/shifts/:id/close', requireAuth, (req: AuthedRequest, res) => {
     if (!requirePerm(req, res, 'pos.sell', 'finance.view_profit')) return;
+    if (!isValidParamId(req.params.id)) {
+      res.status(400).json({ error: 'INVALID_ID' });
+      return;
+    }
     const user = req.authUser!;
     const shift = store.cash_shifts.find((s) => s.id === req.params.id);
     if (!shift || shift.status === 'closed') {
@@ -1557,6 +1671,10 @@ function createServerApp() {
 
   app.delete('/api/products/:id', requireAuth, (req: AuthedRequest, res) => {
     if (!requirePerm(req, res, 'inventory.edit')) return;
+    if (!isValidParamId(req.params.id)) {
+      res.status(400).json({ error: 'INVALID_ID' });
+      return;
+    }
     const user = req.authUser!;
     const target = store.products.find((p) => p.id === req.params.id);
     if (!target) {
@@ -1723,6 +1841,10 @@ function createServerApp() {
 
   app.delete('/api/expenses/:id', requireAuth, (req: AuthedRequest, res) => {
     if (!requirePerm(req, res, 'expenses.view_all')) return;
+    if (!isValidParamId(req.params.id)) {
+      res.status(400).json({ error: 'INVALID_ID' });
+      return;
+    }
     const user = req.authUser!;
     store.expenses = store.expenses.filter((e) => e.id !== req.params.id);
     pushAudit(user.id, user.full_name, 'DELETE_EXPENSE', 'expenses', req.params.id, `Deleted expense ${req.params.id}`);
@@ -1770,6 +1892,10 @@ function createServerApp() {
 
   app.post('/api/purchase-orders/:id/receive', requireAuth, (req: AuthedRequest, res) => {
     if (!requirePerm(req, res, 'purchasing.manage')) return;
+    if (!isValidParamId(req.params.id)) {
+      res.status(400).json({ error: 'INVALID_ID' });
+      return;
+    }
     const user = req.authUser!;
     const po = store.purchase_orders.find((p) => p.id === req.params.id);
     if (!po || po.status !== 'ordered') {
@@ -1788,6 +1914,10 @@ function createServerApp() {
 
   app.post('/api/purchase-orders/:id/cancel', requireAuth, (req: AuthedRequest, res) => {
     if (!requirePerm(req, res, 'purchasing.manage')) return;
+    if (!isValidParamId(req.params.id)) {
+      res.status(400).json({ error: 'INVALID_ID' });
+      return;
+    }
     const po = store.purchase_orders.find((p) => p.id === req.params.id);
     if (po && po.status === 'ordered') {
       po.status = 'cancelled';
@@ -1857,22 +1987,29 @@ function createServerApp() {
   app.post('/api/staff', requireAuth, (req: AuthedRequest, res) => {
     if (!requirePerm(req, res, 'users.manage')) return;
     const actor = req.authUser!;
+    const actorIsAdmin = actor.role === 'admin';
     const id = cleanStr(req.body?.id, 120) || undefined;
     const fullName = cleanStr(req.body?.full_name, 120);
     const email = cleanStr(req.body?.email, 160).toLowerCase();
     const role: StaffRole = VALID_ROLES.includes(req.body?.role) ? (req.body.role as StaffRole) : 'cashier';
-    const rawPass =
-      typeof req.body?.password === 'string'
-        ? req.body.password.trim()
-        : typeof req.body?.password_hash === 'string'
-          ? req.body.password_hash.trim()
-          : '';
+    const rawPass = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
     const permissions = Array.isArray(req.body?.permissions)
       ? (req.body.permissions as string[]).filter((p): p is PermissionKey => ALL_PERMISSIONS.includes(p as PermissionKey))
       : [...DEFAULT_ROLE_PERMISSIONS[role]];
 
-    if (!fullName || !email || !email.includes('@')) {
+    if (!fullName || !email || !EMAIL_RE.test(email)) {
       res.status(400).json({ error: 'INVALID_USER' });
+      return;
+    }
+    if (id && !isValidParamId(id)) {
+      res.status(400).json({ error: 'INVALID_ID' });
+      return;
+    }
+    const PRIVILEGED_PERMS: PermissionKey[] = ['users.manage', 'roles.manage', 'settings.manage'];
+    if (!actorIsAdmin && (role === 'admin' || permissions.some((p) => PRIVILEGED_PERMS.includes(p)))) {
+      pushAudit(actor.id, actor.full_name, 'UNAUTHORIZED_ATTEMPT', 'staff_users', id || 'new', 'Non-admin attempted privilege escalation');
+      saveStore(store);
+      res.status(403).json({ error: 'FORBIDDEN' });
       return;
     }
 
@@ -1888,6 +2025,10 @@ function createServerApp() {
         res.status(404).json({ error: 'USER_NOT_FOUND' });
         return;
       }
+      if (!actorIsAdmin && target.role === 'admin') {
+        res.status(403).json({ error: 'FORBIDDEN' });
+        return;
+      }
       target.full_name = fullName;
       if (!target.is_protected) {
         target.email = email;
@@ -1897,6 +2038,10 @@ function createServerApp() {
       target.phone = cleanStr(req.body?.phone, 40);
       target.permissions = permissions;
       if (rawPass) {
+        if (!actorIsAdmin) {
+          res.status(403).json({ error: 'FORBIDDEN' });
+          return;
+        }
         if (!isStrongPassword(rawPass)) {
           res.status(400).json({ error: 'WEAK_PASSWORD' });
           return;
@@ -1940,10 +2085,18 @@ function createServerApp() {
 
   app.post('/api/staff/:id/status', requireAuth, (req: AuthedRequest, res) => {
     if (!requirePerm(req, res, 'users.manage')) return;
+    if (!isValidParamId(req.params.id)) {
+      res.status(400).json({ error: 'INVALID_ID' });
+      return;
+    }
     const actor = req.authUser!;
     const target = store.staff_users.find((u) => u.id === req.params.id);
     if (!target) {
       res.status(404).json({ error: 'USER_NOT_FOUND' });
+      return;
+    }
+    if (actor.role !== 'admin' && target.role === 'admin') {
+      res.status(403).json({ error: 'FORBIDDEN' });
       return;
     }
     const nextActive = Boolean(req.body?.is_active);
@@ -1966,9 +2119,13 @@ function createServerApp() {
   app.post('/api/staff/:id/reset-password', requireAuth, (req: AuthedRequest, res) => {
     const actor = req.authUser!;
     if (actor.role !== 'admin') {
-      pushAudit(actor.id, actor.full_name, 'UNAUTHORIZED_ATTEMPT', 'staff_users', String(req.params.id), 'Non-admin attempted staff password reset');
+      pushAudit(actor.id, actor.full_name, 'UNAUTHORIZED_ATTEMPT', 'staff_users', cleanStr(req.params.id, 120), 'Non-admin attempted staff password reset');
       saveStore(store);
       res.status(403).json({ error: 'FORBIDDEN' });
+      return;
+    }
+    if (!isValidParamId(req.params.id)) {
+      res.status(400).json({ error: 'INVALID_ID' });
       return;
     }
     const target = store.staff_users.find((u) => u.id === req.params.id);
@@ -1995,10 +2152,22 @@ function createServerApp() {
 
   app.delete('/api/staff/:id', requireAuth, (req: AuthedRequest, res) => {
     if (!requirePerm(req, res, 'users.manage')) return;
+    if (!isValidParamId(req.params.id)) {
+      res.status(400).json({ error: 'INVALID_ID' });
+      return;
+    }
     const actor = req.authUser!;
     const target = store.staff_users.find((u) => u.id === req.params.id);
     if (!target) {
       res.status(404).json({ error: 'USER_NOT_FOUND' });
+      return;
+    }
+    if (actor.role !== 'admin' && target.role === 'admin') {
+      res.status(403).json({ error: 'FORBIDDEN' });
+      return;
+    }
+    if (target.id === actor.id) {
+      res.status(400).json({ error: 'CANNOT_DELETE_SELF' });
       return;
     }
     if (target.is_protected) {

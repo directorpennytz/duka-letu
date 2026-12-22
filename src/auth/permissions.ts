@@ -75,14 +75,6 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
     descSw: 'Kuona bei za kununulia na thamani ya mtaji stoo.',
   },
   {
-    key: 'purchasing.manage',
-    group: 'inventory',
-    labelEn: 'Purchase Orders & Restocks',
-    labelSw: 'Maagizo ya Bidhaa (PO)',
-    descEn: 'Issue supplier purchase orders and receive incoming deliveries.',
-    descSw: 'Kutoa maagizo kwa wasambazaji na kupokea mizigo stoo.',
-  },
-  {
     key: 'expenses.create',
     group: 'expenses',
     labelEn: 'Log Business Expenses',
@@ -199,14 +191,13 @@ export const ROLE_DEFINITIONS: Record<StaffRole, RoleDefinition> = {
     titleEn: 'Accountant',
     titleSw: 'Muhasibu',
     summaryEn:
-      'Monitors sales ledgers, expenses, customer debts & repayments, supplier purchase orders, tax reports, and net profit analytics.',
+      'Monitors sales ledgers, expenses, customer debts & repayments, tax reports, and net profit analytics.',
     summarySw:
-      'Hufuatilia mauzo, matumizi, madeni ya wateja na marejesho, maagizo ya wasambazaji, ripoti za kodi, na uchambuzi wa faida halisi.',
+      'Hufuatilia mauzo, matumizi, madeni ya wateja na marejesho, ripoti za kodi, na uchambuzi wa faida halisi.',
     defaultPermissions: [
       'sales.view',
       'inventory.view',
       'inventory.view_cost',
-      'purchasing.manage',
       'expenses.create',
       'expenses.view_all',
       'finance.view_profit',
@@ -222,15 +213,14 @@ export const ROLE_DEFINITIONS: Record<StaffRole, RoleDefinition> = {
     titleEn: 'Inventory Registrar',
     titleSw: 'Msajili wa Bidhaa',
     summaryEn:
-      'Registers new products, updates barcodes, categories, and stock quantities, receives supplier deliveries, and monitors low-stock alerts.',
+      'Registers new products, updates barcodes, categories, and stock quantities, and monitors low-stock alerts.',
     summarySw:
-      'Husajili bidhaa mpya, huhariri msimbo (barcode), makundi, na idadi ya stoo, hupokea mizigo na kufuatilia tahadhari za stoo.',
+      'Husajili bidhaa mpya, huhariri msimbo (barcode), makundi, na idadi ya stoo, na kufuatilia tahadhari za stoo.',
     defaultPermissions: [
       'inventory.view',
       'inventory.create',
       'inventory.edit',
       'inventory.view_cost',
-      'purchasing.manage',
     ],
   },
   cashier: {
@@ -335,8 +325,6 @@ export function canAccessModule(
       return perms.has('customers.manage');
     case 'expenses':
       return perms.has('expenses.create') || perms.has('expenses.view_all');
-    case 'purchasing':
-      return perms.has('purchasing.manage');
     case 'users':
       return perms.has('users.manage') || perms.has('roles.manage');
     case 'settings':
@@ -351,7 +339,6 @@ export function canAccessModule(
         perms.has('customers.manage') ||
         perms.has('expenses.view_all') ||
         perms.has('expenses.create') ||
-        perms.has('purchasing.manage') ||
         perms.has('finance.view_profit') ||
         perms.has('settings.manage')
       );

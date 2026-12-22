@@ -17,6 +17,7 @@ import {
 import { getRoleLabel } from '../auth/permissions';
 import { getDictionary } from '../i18n/translations';
 import { Language, StaffSex, StaffUser, ToastMessage } from '../types/database';
+import { getSafeAvatarUrl } from '../utils/security';
 import { StaffVerifiedBadge } from './StaffVerifiedBadge';
 
 export interface ProfileUpdateInput {
@@ -348,9 +349,9 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
                 <div className="h-28 w-28 rounded-full border-4 border-white dark:border-slate-900 bg-slate-100 dark:bg-slate-800 shadow-lg overflow-hidden flex items-center justify-center">
                   {processingPhoto ? (
                     <Loader2 className="h-7 w-7 animate-spin text-emerald-600" />
-                  ) : avatarUrl ? (
+                  ) : getSafeAvatarUrl(avatarUrl) ? (
                     <img
-                      src={avatarUrl}
+                      src={getSafeAvatarUrl(avatarUrl)}
                       alt={fullName || currentStaff.full_name}
                       className="h-full w-full object-cover"
                     />

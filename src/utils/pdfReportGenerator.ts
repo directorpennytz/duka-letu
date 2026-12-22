@@ -9,7 +9,6 @@ import {
   Language,
   PaymentMethod,
   Product,
-  PurchaseOrder,
   Sale,
   SaleItem,
   StoreSettings,
@@ -22,7 +21,6 @@ export type PdfReportType =
   | 'customers'
   | 'debts'
   | 'expenses'
-  | 'purchasing'
   | 'financial_summary';
 
 export type DateFilterMode = 'day' | 'month' | 'range' | 'all';
@@ -44,7 +42,6 @@ export interface PdfReportData {
   sales: Sale[];
   saleItems: SaleItem[];
   debtPayments: DebtPayment[];
-  purchaseOrders: PurchaseOrder[];
   expenses: Expense[];
 }
 
@@ -218,7 +215,6 @@ function getReportTitle(type: PdfReportType, lang: Language): string {
       case 'customers': return 'ORODHA YA WATEJA';
       case 'debts': return 'RIPOTI YA MADENI NA MALIPO YA AWAMU';
       case 'expenses': return 'RIPOTI YA MATUMIZI YA BIASHARA';
-      case 'purchasing': return 'RIPOTI YA MAAGIZO YA BIDHAA (PO)';
       case 'financial_summary': return 'MUHTASARI WA FEDHA (FAIDA NA HASARA)';
     }
   }
@@ -228,7 +224,6 @@ function getReportTitle(type: PdfReportType, lang: Language): string {
     case 'customers': return 'CUSTOMERS DIRECTORY';
     case 'debts': return 'CUSTOMER DEBTS & REPAYMENTS';
     case 'expenses': return 'OPERATIONAL EXPENSES REPORT';
-    case 'purchasing': return 'PURCHASE ORDERS REPORT';
     case 'financial_summary': return 'FINANCIAL SUMMARY (P&L)';
   }
 }
@@ -241,7 +236,6 @@ function getReportFileLabel(type: PdfReportType, lang: Language): string {
       case 'customers': return 'Wateja';
       case 'debts': return 'Madeni-na-Malipo';
       case 'expenses': return 'Matumizi';
-      case 'purchasing': return 'Maagizo-PO';
       case 'financial_summary': return 'Muhtasari-wa-Fedha';
     }
   }
@@ -251,7 +245,6 @@ function getReportFileLabel(type: PdfReportType, lang: Language): string {
     case 'customers': return 'Customers';
     case 'debts': return 'Debts-Repayments';
     case 'expenses': return 'Expenses';
-    case 'purchasing': return 'Purchase-Orders';
     case 'financial_summary': return 'Financial-Summary';
   }
 }
@@ -494,11 +487,6 @@ export function computeReportStats(
   );
   const expensesTotal = filteredExpenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
 
-  const filteredPos = data.purchaseOrders.filter((po) =>
-    matchesDateFilter(po.created_at || po.expected_date, filter)
-  );
-  const posTotal = filteredPos.reduce((sum, po) => sum + Number(po.total_cost || 0), 0);
-
   const netProfitApprox = salesTotal - expensesTotal;
 
   return {
@@ -511,7 +499,6 @@ export function computeReportStats(
       secondaryNote: totalRepaid > 0 ? `+${formatMoney(totalRepaid, data.settings.currency_code)}` : undefined,
     },
     expenses: { count: filteredExpenses.length, amount: expensesTotal },
-    purchasing: { count: filteredPos.length, amount: posTotal },
     financial_summary: {
       count: filteredSales.length + filteredExpenses.length,
       amount: netProfitApprox,
@@ -531,7 +518,6 @@ export function generatePdfReport(options: PdfGenerationOptions): { fileName: st
     reportType === 'inventory' ||
     reportType === 'debts' ||
     reportType === 'expenses' ||
-    reportType === 'purchasing' ||
     reportType === 'customers';
 
   const doc = new jsPDF({
@@ -546,7 +532,6 @@ export function generatePdfReport(options: PdfGenerationOptions): { fileName: st
 
   const customerMap = new Map(data.customers.map((c) => [c.id, c]));
   const categoryMap = new Map(data.categories.map((c) => [c.id, c]));
-  const supplierMap = new Map(data.suppliers.map((s) => [s.id, s]));
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const saleMap = new Map(data.sales.map((s) => [s.id, s]));
 
@@ -994,75 +979,6 @@ export function generatePdfReport(options: PdfGenerationOptions): { fileName: st
           money(totalSpend),
         ]],
         columnStyles: {
-          6: { halign: 'right' },
-        },
-      });
-    }
-  } else if (reportType === 'purchasing') {
-    const rows = data.purchaseOrders
-      .filter((po) => matchesDateFilter(po.created_at || po.expected_date, filter))
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-    recordCount = rows.length;
-
-    const totalCost = rows.reduce((s, po) => s + Number(po.total_cost || 0), 0);
-    const orderedCount = rows.filter((po) => po.status === 'ordered').length;
-    const receivedCount = rows.filter((po) => po.status === 'received').length;
-
-    y = drawKpiStrip(
-      doc,
-      [
-        { label: lang === 'sw' ? 'Jumla ya Maagizo' : 'Total Orders', value: String(rows.length), accent: 'slate' },
-        { label: lang === 'sw' ? 'Yaliyoagizwa' : 'Pending / Ordered', value: String(orderedCount), accent: 'amber' },
-        { label: lang === 'sw' ? 'Yaliyopokelewa' : 'Received', value: String(receivedCount), accent: 'emerald' },
-        { label: lang === 'sw' ? 'Jumla ya Gharama' : 'Total PO Value', value: money(totalCost), accent: 'blue' },
-      ],
-      y
-    );
-
-    if (rows.length === 0) {
-      drawEmptyNotice(doc, lang === 'sw' ? 'Hakuna maagizo ya bidhaa katika kipindi hiki.' : 'No purchase orders found for this period.', y);
-    } else {
-      autoTable(doc, {
-        ...baseTableStyles(),
-        startY: y,
-        head: [[
-          'PO #',
-          lang === 'sw' ? 'Tarehe' : 'Date',
-          lang === 'sw' ? 'Msambazaji' : 'Supplier',
-          lang === 'sw' ? 'Bidhaa' : 'Product',
-          lang === 'sw' ? 'Idadi' : 'Qty',
-          lang === 'sw' ? 'Gharama Moja' : 'Unit Cost',
-          lang === 'sw' ? 'Jumla' : 'Total Cost',
-          lang === 'sw' ? 'Hali' : 'Status',
-          lang === 'sw' ? 'Inatarajiwa' : 'Expected',
-        ]],
-        body: rows.map((po) => {
-          const prod = productMap.get(po.product_id);
-          const prodName = prod ? (lang === 'sw' ? prod.name_sw || prod.name_en : prod.name_en || prod.name_sw) : '-';
-          return [
-            po.po_number,
-            formatShortDate(po.created_at, lang),
-            supplierMap.get(po.supplier_id)?.name || '-',
-            prodName,
-            String(po.quantity),
-            money(po.unit_cost),
-            money(po.total_cost),
-            t.purchasing.statuses[po.status] || po.status,
-            formatShortDate(po.expected_date, lang),
-          ];
-        }),
-        foot: [[
-          lang === 'sw' ? 'JUMLA' : 'TOTAL',
-          `${rows.length}`,
-          '', '',
-          String(rows.reduce((s, po) => s + Number(po.quantity || 0), 0)),
-          '',
-          money(totalCost),
-          '', '',
-        ]],
-        columnStyles: {
-          4: { halign: 'right' },
-          5: { halign: 'right' },
           6: { halign: 'right' },
         },
       });

@@ -61,27 +61,21 @@ export interface FirestoreErrorInfo {
 
 export function handleFirestoreError(
   error: unknown,
-  operationType: OperationType,
-  path: string | null
+  _operationType: OperationType,
+  _path: string | null
 ): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  throw new Error(JSON.stringify(errInfo));
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  const lower = raw.toLowerCase();
+  if (lower.includes('permission') || lower.includes('missing or insufficient')) {
+    throw new Error('Access denied. You do not have permission for this action.');
+  }
+  if (lower.includes('offline') || lower.includes('network')) {
+    throw new Error('Connection lost. Please check your internet and try again.');
+  }
+  if (lower.includes('quota')) {
+    throw new Error('Service limit reached. Please try again later.');
+  }
+  throw new Error('Unable to complete the request securely. Please try again.');
 }
 
 export function sanitizeEmailKey(email: string): string {

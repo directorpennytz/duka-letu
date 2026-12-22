@@ -10,7 +10,6 @@ import {
   Menu,
   MessageSquare,
   Moon,
-  PackagePlus,
   Receipt,
   RefreshCw,
   Settings,
@@ -40,7 +39,6 @@ import { MembersSmsModule } from './components/MembersSmsModule';
 import { OrdersModule } from './components/OrdersModule';
 import { PosTerminalModule } from './components/PosTerminalModule';
 import { ProfileModule, ProfileUpdateInput } from './components/ProfileModule';
-import { PurchasingModule } from './components/PurchasingModule';
 import { SalesHistoryModule } from './components/SalesHistoryModule';
 import { SettingsModule } from './components/SettingsModule';
 import { StaffVerifiedBadge } from './components/StaffVerifiedBadge';
@@ -78,7 +76,6 @@ import {
   OnlinePresenceEntry,
   PermissionKey,
   Product,
-  PurchaseOrder,
   RefundReason,
   SecurityStatusSummary,
   StaffDirectoryMember,
@@ -90,6 +87,7 @@ import {
   ThemeMode,
   ToastMessage,
 } from './types/database';
+import { getSafeAvatarUrl } from './utils/security';
 
 const UI_PREFS_KEY = 'sokopay_pos_ui_prefs_v1';
 
@@ -152,14 +150,22 @@ export default function App() {
   const currentStaffRef = useRef<StaffUser | null>(null);
   const portalModeRef = useRef<'welcome' | 'staff' | 'customer'>('welcome');
   const seenOrderIdsRef = useRef<Set<string>>(new Set());
+  const customerOrdersRef = useRef<CustomerOrder[]>([]);
   const ordersInitializedRef = useRef<boolean>(false);
   const activeModuleRef = useRef<AppModule>(activeModule);
   const lastPresenceModuleRef = useRef<AppModule | null>(null);
   const langRef = useRef<Language>(lang);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const t = getDictionary(lang);
   const currentTabId = getTabSessionId();
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
 
   useEffect(() => {
     langRef.current = lang;
@@ -583,7 +589,6 @@ export default function App() {
       'expenses',
       'customers',
       'debt_payments',
-      'purchase_orders',
       'staff_users',
       'store_settings',
       'audit_logs',
@@ -831,6 +836,7 @@ export default function App() {
       (!canManageOrders && !canChatWithCustomers)
     ) {
       setCustomerOrders([]);
+      customerOrdersRef.current = [];
       seenOrderIdsRef.current = new Set();
       ordersInitializedRef.current = false;
       return;
@@ -842,9 +848,13 @@ export default function App() {
           seenOrderIdsRef.current = new Set(list.map((o) => o.id));
           ordersInitializedRef.current = true;
         } else {
+          let remoteInventoryChanged = false;
           for (const order of list) {
             if (!seenOrderIdsRef.current.has(order.id)) {
               seenOrderIdsRef.current.add(order.id);
+              if (order.inventory_sale_applied || order.inventory_restored) {
+                remoteInventoryChanged = true;
+              }
               if (order.status === 'pending') {
                 const dict = getDictionary(langRef.current);
                 notify(
@@ -854,16 +864,29 @@ export default function App() {
                     .replace('{name}', order.customer_name)
                 );
               }
+            } else if (order.inventory_sale_applied || order.inventory_restored) {
+              const prev = customerOrdersRef.current.find((o) => o.id === order.id);
+              if (
+                prev &&
+                ((!prev.inventory_sale_applied && order.inventory_sale_applied) ||
+                  (!prev.inventory_restored && order.inventory_restored))
+              ) {
+                remoteInventoryChanged = true;
+              }
             }
           }
+          if (remoteInventoryChanged) {
+            loadData(false).catch(() => undefined);
+          }
         }
+        customerOrdersRef.current = list;
         setCustomerOrders(list);
       },
       () => undefined
     );
 
     return () => unsub();
-  }, [isAuthenticated, canManageOrders, canChatWithCustomers, notify]);
+  }, [isAuthenticated, canManageOrders, canChatWithCustomers, notify, loadData]);
 
   const pendingOrdersCount = useMemo(
     () => customerOrders.filter((o) => o.status === 'pending').length,
@@ -921,7 +944,6 @@ export default function App() {
       { id: 'inventory', label: t.nav.inventory, icon: Boxes },
       { id: 'customers', label: t.nav.customers, icon: Users },
       { id: 'expenses', label: t.nav.expenses, icon: Wallet },
-      { id: 'purchasing', label: t.nav.purchasing, icon: PackagePlus },
       { id: 'users', label: t.nav.users, icon: UserCog },
       { id: 'settings', label: t.nav.settings, icon: Settings },
       { id: 'downloads', label: t.nav.downloads, icon: FileDown },
@@ -1234,42 +1256,6 @@ export default function App() {
     await loadData(false);
   };
 
-  const handleCreatePo = async (input: {
-    supplier_id: string;
-    product_id: string;
-    quantity: number;
-    unit_cost: number;
-    expected_date: string;
-    notes: string;
-  }) => {
-    await runMutation(async () => {
-      if (isFirebaseConfigured && currentStaff) {
-        await firestoreRepository.createPurchaseOrder(input, currentStaff);
-        return;
-      }
-      await posRepository.createPurchaseOrder(input, actor, lang);
-    });
-    await loadData(false);
-  };
-
-  const handleReceivePo = async (po: PurchaseOrder) => {
-    await runMutation(() =>
-      isFirebaseConfigured
-        ? firestoreRepository.receivePurchaseOrder(po, snapshot.products, actor.name)
-        : posRepository.receivePurchaseOrder(po, actor, lang)
-    );
-    await loadData(false);
-  };
-
-  const handleCancelPo = async (poId: string) => {
-    await runMutation(() =>
-      isFirebaseConfigured
-        ? firestoreRepository.cancelPurchaseOrder(poId, actor.name)
-        : posRepository.cancelPurchaseOrder(poId, actor.name, lang)
-    );
-    await loadData(false);
-  };
-
   const handleSaveSettings = async (nextSettings: StoreSettings) => {
     await runMutation(async () => {
       if (isFirebaseConfigured) {
@@ -1391,13 +1377,33 @@ export default function App() {
     }));
   };
 
+  const mapsQuotaBanner = mapsQuotaExceeded ? (
+    <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+      <span>
+        Google Maps Platform quota reached. If you are the app owner, visit{' '}
+        <a
+          href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline font-semibold text-amber-950 hover:text-amber-800"
+        >
+          maps developer site
+        </a>{' '}
+        for instructions to update your account.
+      </span>
+    </div>
+  ) : null;
+
   // Show loading state cleanly while auth or initial database snapshot resolves
   if (!authReady || loading) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 gap-3">
-        <div className="h-8 w-8 rounded-full border-2 border-emerald-600 border-t-transparent animate-spin" />
-        <p className="text-xs font-medium">{t.common.loading}</p>
-      </div>
+      <>
+        {mapsQuotaBanner}
+        <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 gap-3">
+          <div className="h-8 w-8 rounded-full border-2 border-emerald-600 border-t-transparent animate-spin" />
+          <p className="text-xs font-medium">{t.common.loading}</p>
+        </div>
+      </>
     );
   }
 
@@ -1405,6 +1411,7 @@ export default function App() {
   if (currentCustomer && !isAuthenticated) {
     return (
       <>
+        {mapsQuotaBanner}
         <CustomerPortalView
           lang={lang}
           theme={theme}
@@ -1427,6 +1434,7 @@ export default function App() {
     if (portalMode === 'welcome') {
       return (
         <>
+          {mapsQuotaBanner}
           <WelcomeScreen
             lang={lang}
             theme={theme}
@@ -1450,6 +1458,7 @@ export default function App() {
     if (portalMode === 'customer') {
       return (
         <>
+          {mapsQuotaBanner}
           <CustomerPortalView
             lang={lang}
             theme={theme}
@@ -1472,6 +1481,7 @@ export default function App() {
 
     return (
       <>
+        {mapsQuotaBanner}
         <AuthView
           lang={lang}
           theme={theme}
@@ -1493,7 +1503,9 @@ export default function App() {
   const activeNavLabel = navItems.find((n) => n.id === activeModule)?.label ?? t.nav.dashboard;
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {mapsQuotaBanner}
+      <div className="flex-1 flex min-w-0">
       {/* Mobile Sidebar Backdrop */}
       {mobileNavOpen && (
         <div
@@ -1598,9 +1610,9 @@ export default function App() {
               className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg p-1 -m-1 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors"
               title={t.nav.profile}
             >
-              {currentStaff.avatar_url ? (
+              {getSafeAvatarUrl(currentStaff.avatar_url) ? (
                 <img
-                  src={currentStaff.avatar_url}
+                  src={getSafeAvatarUrl(currentStaff.avatar_url)}
                   alt={currentStaff.full_name}
                   className="h-8 w-8 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                 />
@@ -1643,9 +1655,9 @@ export default function App() {
         {/* Top Operator Identity Row */}
         <div className="sticky top-0 z-20 h-9 border-b border-slate-200/90 dark:border-slate-800 bg-gradient-to-r from-slate-50 via-white to-emerald-50/45 dark:from-slate-950 dark:via-slate-900 dark:to-emerald-950/30 px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0 text-xs">
-            {currentStaff.avatar_url ? (
+            {getSafeAvatarUrl(currentStaff.avatar_url) ? (
               <img
-                src={currentStaff.avatar_url}
+                src={getSafeAvatarUrl(currentStaff.avatar_url)}
                 alt=""
                 className="h-5 w-5 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
               />
@@ -2018,6 +2030,9 @@ export default function App() {
                   staffUsers={snapshot.staff_users}
                   canManage={canManageOrders}
                   canChat={canChatWithCustomers}
+                  onOrderProcessed={async () => {
+                    await loadData(false);
+                  }}
                   onNotify={notify}
                 />
               )}
@@ -2074,20 +2089,6 @@ export default function App() {
                   }
                   onSaveExpense={handleSaveExpense}
                   onDeleteExpense={handleDeleteExpense}
-                  onNotify={notify}
-                />
-              )}
-
-              {activeModule === 'purchasing' && (
-                <PurchasingModule
-                  lang={lang}
-                  settings={snapshot.store_settings}
-                  purchaseOrders={snapshot.purchase_orders}
-                  suppliers={snapshot.suppliers}
-                  products={snapshot.products}
-                  onCreatePo={handleCreatePo}
-                  onReceivePo={handleReceivePo}
-                  onCancelPo={handleCancelPo}
                   onNotify={notify}
                 />
               )}
@@ -2150,7 +2151,6 @@ export default function App() {
                       sales: snapshot.sales,
                       saleItems: snapshot.sale_items,
                       debtPayments: snapshot.debt_payments,
-                      purchaseOrders: snapshot.purchase_orders,
                       expenses: snapshot.expenses,
                     }}
                     onLogExport={(reportType, fileName, periodLabel) => {
@@ -2196,6 +2196,7 @@ export default function App() {
             </>
           )}
         </main>
+      </div>
       </div>
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

@@ -16,17 +16,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     this.state = { hasError: false, message: '' };
   }
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let display = error?.message || 'An unexpected application error occurred.';
-    try {
-      const parsed = JSON.parse(display) as { error?: string; operationType?: string; path?: string };
-      if (parsed && typeof parsed.error === 'string') {
-        display = `${parsed.error}${parsed.path ? ` (${parsed.operationType ?? 'op'}: ${parsed.path})` : ''}`;
-      }
-    } catch {
-      // plain error string
-    }
-    return { hasError: true, message: display };
+  static getDerivedStateFromError(_error: Error): ErrorBoundaryState {
+    return {
+      hasError: true,
+      message:
+        'An unexpected error occurred. Please reload the page to continue safely. / Hitilafu imetokea. Tafadhali pakia upya ukurasa.',
+    };
   }
 
   componentDidCatch(_error: Error, _info: ErrorInfo): void {

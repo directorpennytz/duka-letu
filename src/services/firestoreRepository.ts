@@ -19,6 +19,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -77,6 +78,7 @@ import {
   StoreSettings,
   Supplier,
 } from '../types/database';
+import { getSafeAvatarUrl, isSafeAudioDataUrl } from '../utils/security';
 import { broadcastDataMutation } from './realtimeSync';
 
 const STORE_SETTINGS_DOC_ID = 'store-01';
@@ -437,7 +439,7 @@ export const firestoreRepository = {
         ? safeList<StaffUser & { id: string }>('staff_invites', query(collection(db, 'staff_invites'), limit(150)))
         : Promise.resolve([]),
       safeList<Category>('categories', query(collection(db, 'categories'), orderBy('name_en', 'asc'), limit(150))),
-      has('inventory.view') || has('inventory.create') || has('inventory.edit') || has('purchasing.manage')
+      has('inventory.view') || has('inventory.create') || has('inventory.edit')
         ? safeList<Supplier>('suppliers', query(collection(db, 'suppliers'), orderBy('name', 'asc'), limit(150)))
         : Promise.resolve([]),
       safeList<Product>('products', query(collection(db, 'products'), orderBy('name_en', 'asc'), limit(300))),
@@ -471,9 +473,7 @@ export const firestoreRepository = {
       has('customers.manage') || has('finance.reports')
         ? safeList<DebtPayment>('debt_payments', query(collection(db, 'debt_payments'), orderBy('createdAt', 'desc'), limit(150)))
         : Promise.resolve([]),
-      has('purchasing.manage') || has('finance.reports')
-        ? safeList<PurchaseOrder>('purchase_orders', query(collection(db, 'purchase_orders'), orderBy('createdAt', 'desc'), limit(150)))
-        : Promise.resolve([]),
+      Promise.resolve([] as PurchaseOrder[]),
       has('expenses.view_all') || has('finance.view_profit') || has('finance.reports')
         ? safeList<Expense>('expenses', query(collection(db, 'expenses'), orderBy('createdAt', 'desc'), limit(250)))
         : has('expenses.create')
@@ -1221,87 +1221,6 @@ export const firestoreRepository = {
     broadcastDataMutation('expenses', actorName, 'Expense deleted', 'Matumizi yamefutwa');
   },
 
-  async createPurchaseOrder(
-    input: {
-      supplier_id: string;
-      product_id: string;
-      quantity: number;
-      unit_cost: number;
-      expected_date: string;
-      notes: string;
-    },
-    currentStaff: StaffUser
-  ): Promise<void> {
-    const uid = auth.currentUser?.uid;
-    if (!uid) throw new Error('Authentication required');
-    const id = makeSafeDocId('po');
-    const qty = clampNum(input.quantity, 1, 1000000);
-    const unitCost = clampNum(input.unit_cost, 0, 1000000000);
-    try {
-      await setDoc(doc(db, 'purchase_orders', id), {
-        id,
-        po_number: `PO-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`,
-        supplier_id: input.supplier_id,
-        product_id: input.product_id,
-        quantity: qty,
-        unit_cost: unitCost,
-        total_cost: qty * unitCost,
-        status: 'ordered',
-        expected_date: clip(input.expected_date, 16),
-        received_at: '',
-        staff_id: uid,
-        staff_name: clip(currentStaff.full_name, 120),
-        notes: clip(input.notes, 300),
-        created_at: new Date().toISOString(),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `purchase_orders/${id}`);
-    }
-    broadcastDataMutation('purchase_orders', currentStaff.full_name, 'Purchase order issued', 'Agizo limetumwa');
-  },
-
-  async receivePurchaseOrder(po: PurchaseOrder, products: Product[], actorName: string): Promise<void> {
-    if (po.status !== 'ordered') return;
-    const prod = products.find((p) => p.id === po.product_id);
-    if (!prod) throw new Error('Product not found');
-
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'purchase_orders', po.id), {
-      status: 'received',
-      received_at: new Date().toISOString(),
-      updatedAt: serverTimestamp(),
-    });
-    const nextStock = Number(prod.stock_quantity || 0) + Number(po.quantity || 0);
-    batch.update(doc(db, 'products', prod.id), {
-      stock_quantity: nextStock,
-      updatedAt: serverTimestamp(),
-    });
-    try {
-      await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `purchase_orders/${po.id}`);
-    }
-    await updateDoc(doc(db, 'storefront_products', prod.id), {
-      stock_quantity: nextStock,
-      updatedAt: serverTimestamp(),
-    }).catch(() => undefined);
-    broadcastDataMutation('purchase_orders', actorName, `Restock received (${po.po_number})`, `Mzigo umepokelewa (${po.po_number})`);
-  },
-
-  async cancelPurchaseOrder(poId: string, actorName: string): Promise<void> {
-    try {
-      await updateDoc(doc(db, 'purchase_orders', poId), {
-        status: 'cancelled',
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `purchase_orders/${poId}`);
-    }
-    broadcastDataMutation('purchase_orders', actorName, 'PO cancelled', 'Agizo limeghairiwa');
-  },
-
   async saveSettings(settings: StoreSettings, actorName: string): Promise<void> {
     const ref = doc(db, 'store_settings', STORE_SETTINGS_DOC_ID);
     const payload = {
@@ -1582,7 +1501,7 @@ export const firestoreRepository = {
       input.sex === 'male' || input.sex === 'female' || input.sex === 'other'
         ? input.sex
         : '';
-    const safeAvatar = (input.avatar_url || '').slice(0, 195000);
+    const safeAvatar = getSafeAvatarUrl(input.avatar_url);
 
     const payload = {
       full_name: cleanName,
@@ -1633,7 +1552,7 @@ export const firestoreRepository = {
         id: member.id,
         full_name: clip(member.full_name, 120) || 'Staff',
         role: member.role,
-        avatar_url: (member.avatar_url || '').slice(0, 195000),
+        avatar_url: getSafeAvatarUrl(member.avatar_url),
         is_active: Boolean(member.is_active),
         updatedAt: serverTimestamp(),
       });
@@ -2014,7 +1933,8 @@ export const firestoreRepository = {
     currencyCode: CurrencyCode,
     deliveryAddress: string,
     deliveryNotes: string,
-    fulfillmentType: CustomerOrderFulfillmentType = 'delivery'
+    fulfillmentType: CustomerOrderFulfillmentType = 'delivery',
+    deliveryLocation?: { lat: number; lng: number; placeId?: string } | null
   ): Promise<CustomerOrder> {
     const id = makeSafeDocId('ord');
     const now = new Date();
@@ -2038,6 +1958,13 @@ export const firestoreRepository = {
     });
     const totalAmount = safeItems.reduce((sum, it) => sum + it.line_total, 0);
 
+    const hasValidCoords =
+      fulfillmentType === 'delivery' &&
+      deliveryLocation !== undefined &&
+      deliveryLocation !== null &&
+      Number.isFinite(deliveryLocation.lat) &&
+      Number.isFinite(deliveryLocation.lng);
+
     const order: CustomerOrder = {
       id,
       order_number: orderNumber,
@@ -2046,6 +1973,21 @@ export const firestoreRepository = {
       customer_phone: clip(customer.phone, 40),
       fulfillment_type: fulfillmentType,
       delivery_address: clip(deliveryAddress || customer.delivery_address, 240),
+      ...(hasValidCoords && deliveryLocation
+        ? {
+            delivery_lat: Math.max(
+              -90,
+              Math.min(90, Math.round(deliveryLocation.lat * 1_000_000) / 1_000_000)
+            ),
+            delivery_lng: Math.max(
+              -180,
+              Math.min(180, Math.round(deliveryLocation.lng * 1_000_000) / 1_000_000)
+            ),
+            ...(deliveryLocation.placeId
+              ? { delivery_place_id: clip(deliveryLocation.placeId, 160) }
+              : {}),
+          }
+        : {}),
       delivery_notes: clip(deliveryNotes, 400),
       items: safeItems,
       total_amount: Math.max(1, Math.round(totalAmount * 100) / 100),
@@ -2126,27 +2068,252 @@ export const firestoreRepository = {
     actor: StaffUser,
     opts?: { staffNote?: string; rejectionReason?: string }
   ): Promise<void> {
+    const uid = auth.currentUser?.uid;
+    if (!uid) throw new Error('Authentication required');
+
     const nowIso = new Date().toISOString();
-    const updatePayload: Record<string, unknown> = {
-      status: nextStatus,
-      handled_by_uid: actor.id,
-      handled_by_name: clip(actor.full_name, 120),
-      updated_at: nowIso,
-      updatedAt: serverTimestamp(),
-    };
-    if (opts?.staffNote !== undefined) {
-      updatePayload.staff_note = clip(opts.staffNote, 400);
+    const orderRef = doc(db, 'customer_orders', orderId);
+
+    // If rejecting an order that previously generated a sale, gather its sale_item IDs before the transaction
+    let relatedSaleItemIds: string[] = [];
+    if (nextStatus === 'rejected') {
+      try {
+        const preSnap = await getDoc(orderRef);
+        const preSaleId = preSnap.exists() ? (preSnap.data()?.sale_id as string | undefined) : undefined;
+        const alreadyRestored = preSnap.exists() ? Boolean(preSnap.data()?.inventory_restored) : false;
+        if (preSaleId && !alreadyRestored) {
+          const itemSnaps = await getDocs(
+            query(collection(db, 'sale_items'), where('sale_id', '==', preSaleId), limit(100))
+          );
+          relatedSaleItemIds = itemSnaps.docs.map((d) => d.id);
+        }
+      } catch {
+        relatedSaleItemIds = [];
+      }
     }
-    if (opts?.rejectionReason !== undefined) {
-      updatePayload.rejection_reason = clip(opts.rejectionReason, 400);
-    }
-    if (nextStatus === 'completed') {
-      updatePayload.received_at = nowIso;
-    }
+
+    let mutationSummary = null as { en: string; sw: string } | null;
+
     try {
-      await updateDoc(doc(db, 'customer_orders', orderId), updatePayload);
+      await runTransaction(db, async (tx) => {
+        const orderSnap = await tx.get(orderRef);
+        if (!orderSnap.exists()) {
+          throw new Error('Order not found');
+        }
+        const orderData = orderSnap.data() as CustomerOrder;
+        const orderItems = Array.isArray(orderData.items) ? orderData.items : [];
+
+        const isActiveFulfillment =
+          nextStatus === 'processing' || nextStatus === 'in_transit' || nextStatus === 'completed';
+        const shouldApplySaleAndStock =
+          isActiveFulfillment && !orderData.inventory_sale_applied && !orderData.sale_id;
+        const shouldRestoreOnReject =
+          nextStatus === 'rejected' && Boolean(orderData.sale_id) && !orderData.inventory_restored;
+
+        // Group ordered item quantities by product_id
+        const qtyByProduct = new Map<string, number>();
+        for (const it of orderItems) {
+          if (!it?.product_id) continue;
+          const q = clampNum(it.quantity, 0.001, 100000);
+          qtyByProduct.set(it.product_id, (qtyByProduct.get(it.product_id) ?? 0) + q);
+        }
+        const productIds = Array.from(qtyByProduct.keys());
+
+        // Perform all Firestore transaction reads BEFORE any writes
+        const productSnaps =
+          shouldApplySaleAndStock || shouldRestoreOnReject
+            ? await Promise.all(productIds.map((pid) => tx.get(doc(db, 'products', pid))))
+            : [];
+        const storefrontSnaps =
+          shouldApplySaleAndStock || shouldRestoreOnReject
+            ? await Promise.all(productIds.map((pid) => tx.get(doc(db, 'storefront_products', pid))))
+            : [];
+        const existingSaleSnap =
+          shouldRestoreOnReject && orderData.sale_id
+            ? await tx.get(doc(db, 'sales', orderData.sale_id))
+            : null;
+        const existingSaleItemSnaps =
+          shouldRestoreOnReject && relatedSaleItemIds.length > 0
+            ? await Promise.all(relatedSaleItemIds.map((sid) => tx.get(doc(db, 'sale_items', sid))))
+            : [];
+
+        const orderUpdate: Record<string, unknown> = {
+          status: nextStatus,
+          handled_by_uid: actor.id,
+          handled_by_name: clip(actor.full_name, 120),
+          updated_at: nowIso,
+          updatedAt: serverTimestamp(),
+        };
+        if (opts?.staffNote !== undefined) {
+          orderUpdate.staff_note = clip(opts.staffNote, 400);
+        }
+        if (opts?.rejectionReason !== undefined) {
+          orderUpdate.rejection_reason = clip(opts.rejectionReason, 400);
+        }
+        if (nextStatus === 'completed') {
+          orderUpdate.received_at = nowIso;
+        }
+
+        if (shouldApplySaleAndStock && orderItems.length > 0) {
+          const saleId = makeSafeDocId('sale');
+          const receiptNumber = clip(orderData.order_number || `ORD-${Date.now()}`, 64);
+
+          let computedSubtotal = 0;
+          const preparedItems = orderItems.slice(0, 50).map((it) => {
+            const qty = clampNum(it.quantity, 0.001, 100000);
+            const unitPrice = clampNum(it.unit_price, 0, 1000000000);
+            const lineTotal = clampNum(
+              Number.isFinite(Number(it.line_total)) ? Number(it.line_total) : qty * unitPrice,
+              0,
+              10000000000
+            );
+            computedSubtotal += lineTotal;
+            return {
+              id: makeSafeDocId('si'),
+              sale_id: saleId,
+              product_id: clip(it.product_id, 128),
+              staff_id: uid,
+              product_name_en: clip(it.name_en || it.name_sw || 'Product', 120),
+              product_name_sw: clip(it.name_sw || it.name_en || 'Bidhaa', 120),
+              sku: clip(it.sku || it.product_id || 'SKU', 64),
+              quantity: qty,
+              returned_quantity: 0,
+              unit_price: unitPrice,
+              discount_amount: 0,
+              line_total: Math.round(lineTotal * 100) / 100,
+            };
+          });
+
+          const totalAmount = Math.round(computedSubtotal * 100) / 100;
+
+          tx.set(doc(db, 'sales', saleId), {
+            id: saleId,
+            receipt_number: receiptNumber,
+            customer_id: '',
+            staff_id: uid,
+            staff_name: clip(actor.full_name, 120),
+            cash_shift_id: '',
+            subtotal: totalAmount,
+            discount_amount: 0,
+            tax_amount: 0,
+            total_amount: totalAmount,
+            amount_paid: totalAmount,
+            balance_due: 0,
+            refunded_amount: 0,
+            payment_method: 'cash',
+            payment_status: 'paid',
+            notes: clip(`Oda ya Mteja: ${orderData.order_number} · ${orderData.customer_name}`, 300),
+            created_at: nowIso,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+
+          for (const saleItem of preparedItems) {
+            tx.set(doc(db, 'sale_items', saleItem.id), {
+              ...saleItem,
+              createdAt: serverTimestamp(),
+            });
+          }
+
+          for (let i = 0; i < productIds.length; i++) {
+            const pid = productIds[i];
+            const orderedQty = qtyByProduct.get(pid) ?? 0;
+            const prodSnap = productSnaps[i];
+            const sfSnap = storefrontSnaps[i];
+
+            if (prodSnap && prodSnap.exists()) {
+              const currentStock = Number(prodSnap.data()?.stock_quantity ?? 0);
+              const nextStock = Math.max(0, Math.round((currentStock - orderedQty) * 1000) / 1000);
+              tx.update(doc(db, 'products', pid), {
+                stock_quantity: nextStock,
+                updatedAt: serverTimestamp(),
+              });
+              if (sfSnap && sfSnap.exists()) {
+                tx.update(doc(db, 'storefront_products', pid), {
+                  stock_quantity: nextStock,
+                  updatedAt: serverTimestamp(),
+                });
+              }
+            }
+          }
+
+          const auditId = makeSafeDocId('aud');
+          tx.set(doc(db, 'audit_logs', auditId), {
+            id: auditId,
+            staff_id: uid,
+            staff_name: clip(actor.full_name, 120),
+            action: 'SALE_COMPLETED',
+            entity_type: 'sales',
+            entity_id: saleId,
+            details: clip(`${receiptNumber} · Customer Order · ${totalAmount}`, 400),
+            created_at: nowIso,
+            createdAt: serverTimestamp(),
+          });
+
+          orderUpdate.sale_id = saleId;
+          orderUpdate.inventory_sale_applied = true;
+          mutationSummary = {
+            en: `Customer order ${orderData.order_number} recorded as sale & deducted from stock`,
+            sw: `Oda ${orderData.order_number} imeingia kwenye mauzo na kupunguza stoo`,
+          };
+        } else if (shouldRestoreOnReject) {
+          if (existingSaleSnap && existingSaleSnap.exists()) {
+            const saleData = existingSaleSnap.data();
+            if (saleData?.payment_status !== 'refunded') {
+              tx.update(existingSaleSnap.ref, {
+                refunded_amount: Number(saleData?.total_amount ?? 0),
+                payment_status: 'refunded',
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+          for (const siSnap of existingSaleItemSnaps) {
+            if (siSnap.exists()) {
+              tx.update(siSnap.ref, {
+                returned_quantity: Number(siSnap.data()?.quantity ?? 0),
+              });
+            }
+          }
+          for (let i = 0; i < productIds.length; i++) {
+            const pid = productIds[i];
+            const orderedQty = qtyByProduct.get(pid) ?? 0;
+            const prodSnap = productSnaps[i];
+            const sfSnap = storefrontSnaps[i];
+            if (prodSnap && prodSnap.exists()) {
+              const currentStock = Number(prodSnap.data()?.stock_quantity ?? 0);
+              const nextStock = Math.min(10000000, Math.round((currentStock + orderedQty) * 1000) / 1000);
+              tx.update(doc(db, 'products', pid), {
+                stock_quantity: nextStock,
+                updatedAt: serverTimestamp(),
+              });
+              if (sfSnap && sfSnap.exists()) {
+                tx.update(doc(db, 'storefront_products', pid), {
+                  stock_quantity: nextStock,
+                  updatedAt: serverTimestamp(),
+                });
+              }
+            }
+          }
+          orderUpdate.inventory_restored = true;
+          mutationSummary = {
+            en: `Order ${orderData.order_number} rejected & stock restored`,
+            sw: `Oda ${orderData.order_number} imekataliwa na bidhaa zimerudishwa stoo`,
+          };
+        }
+
+        tx.update(orderRef, orderUpdate);
+      });
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `customer_orders/${orderId}`);
+      handleFirestoreError(error, OperationType.WRITE, `customer_orders/${orderId}`);
+    }
+
+    if (mutationSummary) {
+      broadcastDataMutation(
+        'sales',
+        actor.full_name,
+        mutationSummary.en,
+        mutationSummary.sw
+      );
     }
   },
 
@@ -2351,7 +2518,7 @@ export const firestoreRepository = {
       sender_uid: sender.id,
       sender_name: clip(sender.full_name, 120) || 'Staff',
       sender_role: sender.role,
-      sender_avatar_url: (sender.avatar_url || '').slice(0, 195000),
+      sender_avatar_url: getSafeAvatarUrl(sender.avatar_url),
       recipient_uid: recipientUid,
       message_type: 'text' as const,
       text,
@@ -2412,11 +2579,8 @@ export const firestoreRepository = {
     durationSec: number,
     previewLabel = 'Voice note'
   ): Promise<void> {
-    if (!voiceDataUrl || !voiceDataUrl.startsWith('data:audio/')) {
+    if (!isSafeAudioDataUrl(voiceDataUrl)) {
       throw new Error('Invalid voice recording');
-    }
-    if (voiceDataUrl.length > 445000) {
-      throw new Error('Voice note exceeds maximum allowed length');
     }
     const safeDuration = Math.min(120, Math.max(1, Math.round(durationSec)));
     const [uidLow, uidHigh] = [sender.id, recipientUid].sort();
@@ -2435,7 +2599,7 @@ export const firestoreRepository = {
       sender_uid: sender.id,
       sender_name: clip(sender.full_name, 120) || 'Staff',
       sender_role: sender.role,
-      sender_avatar_url: (sender.avatar_url || '').slice(0, 195000),
+      sender_avatar_url: getSafeAvatarUrl(sender.avatar_url),
       recipient_uid: recipientUid,
       message_type: 'voice' as const,
       text: '',

@@ -10,7 +10,6 @@ import {
   FileText,
   Landmark,
   Loader2,
-  PackagePlus,
   Receipt,
   TrendingUp,
   Users,
@@ -54,7 +53,6 @@ interface ReportCatalogItem {
     | 'customersTitle'
     | 'debtsTitle'
     | 'expensesTitle'
-    | 'purchasingTitle'
     | 'financialTitle';
   descKey:
     | 'salesDesc'
@@ -62,20 +60,17 @@ interface ReportCatalogItem {
     | 'customersDesc'
     | 'debtsDesc'
     | 'expensesDesc'
-    | 'purchasingDesc'
     | 'financialDesc';
   countLabelKey:
     | 'recordsLabel'
     | 'skusLabel'
     | 'customersLabel'
-    | 'debtEntriesLabel'
-    | 'ordersLabel';
+    | 'debtEntriesLabel';
   amountLabelKey:
     | 'totalSalesLabel'
     | 'stockValueLabel'
     | 'debtTotalLabel'
     | 'totalSpendLabel'
-    | 'poValueLabel'
     | 'netProfitLabel';
   isAllowed: (perms: Set<PermissionKey>, isAdmin: boolean) => boolean;
 }
@@ -131,16 +126,6 @@ const REPORT_CATALOG: ReportCatalogItem[] = [
     countLabelKey: 'recordsLabel',
     amountLabelKey: 'totalSpendLabel',
     isAllowed: (p, a) => a || p.has('expenses.view_all') || p.has('expenses.create') || p.has('finance.reports'),
-  },
-  {
-    id: 'purchasing',
-    icon: PackagePlus,
-    accent: 'text-cyan-600 dark:text-cyan-400 bg-cyan-50 dark:bg-cyan-950/50 border-cyan-200 dark:border-cyan-900',
-    titleKey: 'purchasingTitle',
-    descKey: 'purchasingDesc',
-    countLabelKey: 'ordersLabel',
-    amountLabelKey: 'poValueLabel',
-    isAllowed: (p, a) => a || p.has('purchasing.manage') || p.has('finance.reports'),
   },
   {
     id: 'financial_summary',

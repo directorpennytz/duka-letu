@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  ExternalLink,
   Eye,
   EyeOff,
   LogOut,
@@ -42,6 +43,7 @@ import {
   getUnitMeta,
   roundQty,
 } from '../utils/unitHelpers';
+import { DeliveryMapCoordinates, DeliveryMapPicker } from './DeliveryMapPicker';
 import { OrderChatPanel } from './OrderChatPanel';
 
 interface CustomerPortalViewProps {
@@ -103,6 +105,7 @@ export function CustomerPortalView({
   const [budgetDraft, setBudgetDraft] = useState('');
   const [fulfillmentType, setFulfillmentType] = useState<CustomerOrderFulfillmentType>('delivery');
   const [orderAddress, setOrderAddress] = useState('');
+  const [deliveryLocation, setDeliveryLocation] = useState<DeliveryMapCoordinates | null>(null);
   const [orderNotes, setOrderNotes] = useState('');
   const [placingOrder, setPlacingOrder] = useState(false);
 
@@ -332,7 +335,8 @@ export function CustomerPortalView({
         currency,
         resolvedAddress,
         orderNotes.trim(),
-        fulfillmentType
+        fulfillmentType,
+        fulfillmentType === 'delivery' ? deliveryLocation : null
       );
       setCart(new Map());
       setQtyDrafts({});
@@ -1001,18 +1005,42 @@ export function CustomerPortalView({
                   </div>
 
                   {fulfillmentType === 'delivery' ? (
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                        {t.customerPortal.deliveryAddress}
-                      </label>
-                      <input
-                        required
-                        type="text"
-                        value={orderAddress}
-                        onChange={(e) => setOrderAddress(e.target.value)}
-                        placeholder={t.customerPortal.deliveryAddressPlaceholder}
-                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+                    <div className="space-y-3">
+                      <DeliveryMapPicker
+                        lang={lang}
+                        value={deliveryLocation}
+                        onSelectLocation={(coords, suggestedAddress, replaceAddress) => {
+                          setDeliveryLocation(coords);
+                          if (suggestedAddress) {
+                            setOrderAddress((prev) => {
+                              const trimmed = prev.trim();
+                              const isAutoPin =
+                                trimmed.startsWith('Eneo la Ramani (') ||
+                                trimmed.startsWith('Map Pin (') ||
+                                trimmed.startsWith('Eneo la GPS (') ||
+                                trimmed.startsWith('GPS Pin (');
+                              if (replaceAddress || !trimmed || isAutoPin) {
+                                return suggestedAddress;
+                              }
+                              return prev;
+                            });
+                          }
+                        }}
                       />
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          {t.customerPortal.deliveryAddress}
+                        </label>
+                        <input
+                          required
+                          type="text"
+                          value={orderAddress}
+                          onChange={(e) => setOrderAddress(e.target.value)}
+                          placeholder={t.customerPortal.deliveryAddressPlaceholder}
+                          className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+                        />
+                      </div>
                     </div>
                   ) : (
                     <div className="rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/30 p-3 space-y-1.5 text-xs">
@@ -1223,17 +1251,35 @@ export function CustomerPortalView({
 
                         {/* Items & Delivery Details */}
                         <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-                          <div className="flex items-start gap-2">
-                            {order.fulfillment_type === 'pickup' ? (
-                              <Building2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                            ) : (
-                              <MapPin className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
-                            )}
-                            <span>
-                              {order.fulfillment_type === 'pickup'
-                                ? `${t.customerPortal.pickupLocationLabel}: ${order.delivery_address}`
-                                : order.delivery_address}
-                            </span>
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 min-w-0">
+                              {order.fulfillment_type === 'pickup' ? (
+                                <Building2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                              ) : (
+                                <MapPin className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
+                              )}
+                              <span>
+                                {order.fulfillment_type === 'pickup'
+                                  ? `${t.customerPortal.pickupLocationLabel}: ${order.delivery_address}`
+                                  : order.delivery_address}
+                              </span>
+                            </div>
+                            {order.fulfillment_type !== 'pickup' &&
+                              order.delivery_lat != null &&
+                              order.delivery_lng != null && (
+                                <a
+                                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                                    `${order.delivery_lat},${order.delivery_lng}`
+                                  )}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0"
+                                >
+                                  <MapPin className="h-3 w-3" />
+                                  <span>{t.customerPortal.mapOpenLink}</span>
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              )}
                           </div>
                           <div className="flex items-start gap-2">
                             <Phone className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />

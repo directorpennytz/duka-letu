@@ -27,6 +27,7 @@ import {
   ToastMessage,
 } from '../types/database';
 import { StaffVerifiedBadge } from './StaffVerifiedBadge';
+import { getSafeAvatarUrl, isSafeAudioDataUrl } from '../utils/security';
 
 interface MembersSmsModuleProps {
   lang: Language;
@@ -122,11 +123,12 @@ const MemberAvatar: React.FC<MemberAvatarProps> = ({
   const dotClass =
     size === 'sm' ? 'h-2 w-2 border' : 'h-2.5 w-2.5 border-2';
 
+  const safeAvatar = getSafeAvatarUrl(avatarUrl);
   return (
     <div className="relative shrink-0">
-      {avatarUrl ? (
+      {safeAvatar ? (
         <img
-          src={avatarUrl}
+          src={safeAvatar}
           alt={name}
           className={`${sizeClass} rounded-full object-cover border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800`}
         />
@@ -197,12 +199,14 @@ const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
 
   const progress = totalSec > 0 ? Math.min(100, (currentSec / totalSec) * 100) : 0;
 
+  const safeSrc = isSafeAudioDataUrl(src) ? src : '';
   return (
     <div className="flex items-center gap-2.5 min-w-[190px] sm:min-w-[220px]">
-      <audio
-        ref={audioRef}
-        src={src}
-        preload="metadata"
+      {safeSrc ? (
+        <audio
+          ref={audioRef}
+          src={safeSrc}
+          preload="metadata"
         onLoadedMetadata={(e) => {
           const d = e.currentTarget.duration;
           if (Number.isFinite(d) && d > 0) {
@@ -216,7 +220,8 @@ const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
           setPlaying(false);
           setCurrentSec(0);
         }}
-      />
+        />
+      ) : null}
 
       <button
         type="button"

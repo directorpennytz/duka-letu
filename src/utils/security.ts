@@ -78,3 +78,30 @@ export function checkPasswordStrength(password: string): {
     hasSymbol,
   };
 }
+
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const SAFE_AUDIO_DATA_URL_RE =
+  /^data:audio\/(webm|mp4|ogg|mpeg|wav|aac)(;[a-zA-Z0-9=\-\s]+)?;base64,[A-Za-z0-9+/=]+$/;
+
+/**
+ * Allows only strictly validated base64 raster image data URLs for avatars.
+ */
+export function isSafeImageDataUrl(value: string | null | undefined): boolean {
+  if (!value) return false;
+  return value.length <= 200000 && SAFE_IMAGE_DATA_URL_RE.test(value);
+}
+
+/**
+ * Returns the avatar URL only if it passes strict raster base64 validation.
+ */
+export function getSafeAvatarUrl(value: string | null | undefined): string {
+  return value && isSafeImageDataUrl(value) ? value : '';
+}
+
+/**
+ * Allows only strictly validated base64 audio data URLs for voice notes.
+ */
+export function isSafeAudioDataUrl(value: string | null | undefined): boolean {
+  if (!value) return false;
+  return value.length > 20 && value.length <= 450000 && SAFE_AUDIO_DATA_URL_RE.test(value);
+}
