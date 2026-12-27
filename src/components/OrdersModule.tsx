@@ -13,6 +13,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { SELCOM_PAYMENT_LABEL } from '../constants/payment';
 import { formatMoney, getDictionary } from '../i18n/translations';
 import { firestoreRepository } from '../services/firestoreRepository';
 import {
@@ -359,12 +360,39 @@ export function OrdersModule({
                         </span>
                       </div>
                     </div>
-                    <div className="text-right">
+                    <div className="text-right space-y-0.5">
                       <div className="text-xs text-slate-500 dark:text-slate-400">
                         {t.orders.totalAmount}
                       </div>
                       <div className="font-mono text-xl font-bold text-emerald-700 dark:text-emerald-400">
                         {formatMoney(selectedOrder.total_amount, selectedOrder.currency_code)}
+                      </div>
+                      {Number(selectedOrder.delivery_fee || 0) > 0 && (
+                        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                          {t.orders.subtotalLabel}:{' '}
+                          {formatMoney(
+                            selectedOrder.subtotal_amount ??
+                              Math.max(0, selectedOrder.total_amount - Number(selectedOrder.delivery_fee || 0)),
+                            selectedOrder.currency_code
+                          )}{' '}
+                          + {t.orders.deliveryFeeLabel}:{' '}
+                          {formatMoney(Number(selectedOrder.delivery_fee || 0), selectedOrder.currency_code)}
+                        </div>
+                      )}
+                      {selectedOrder.fulfillment_type !== 'pickup' && (
+                        <div className="text-[10px] text-amber-700 dark:text-amber-300 max-w-xs ml-auto">
+                          {t.orders.deliveryFeeNote}
+                        </div>
+                      )}
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                        <span className="font-semibold">{t.orders.paymentMethodLabel}:</span>{' '}
+                        {SELCOM_PAYMENT_LABEL}
+                        {selectedOrder.payment_reference ? (
+                          <span className="font-mono text-slate-500 dark:text-slate-400">
+                            {' '}
+                            · {t.orders.paymentRefLabel}: {selectedOrder.payment_reference}
+                          </span>
+                        ) : null}
                       </div>
                     </div>
                   </div>

@@ -49,6 +49,8 @@ export function createEmptySnapshot(): DatabaseSnapshot {
     address: 'Samora Avenue, Plot 42, Dar es Salaam',
     phone: '+255 714 550 820',
     tin_number: 'TIN-104-882-910',
+    delivery_fee: 10000,
+    payment_instructions: 'Selcom Lipa Namba: 70105879 · Jina: Penius Nkungu',
     role_permissions: {
       admin: [...ROLE_DEFINITIONS.admin.defaultPermissions],
       accountant: [...ROLE_DEFINITIONS.accountant.defaultPermissions],

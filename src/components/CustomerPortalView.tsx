@@ -6,9 +6,12 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  Copy,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   LogOut,
   MapPin,
   MessageSquare,
@@ -17,8 +20,11 @@ import {
   Package,
   Phone,
   Plus,
+  Printer,
+  RotateCcw,
   Search,
   ShoppingBag,
+  Smartphone,
   Sun,
   Trash2,
   Truck,
@@ -26,6 +32,12 @@ import {
   XCircle,
   ZoomIn,
 } from 'lucide-react';
+import {
+  DEFAULT_HOME_DELIVERY_FEE,
+  SELCOM_ACCOUNT_NAME,
+  SELCOM_LIPA_NUMBER,
+  SELCOM_PAYMENT_LABEL,
+} from '../constants/payment';
 import { formatMoney, getDictionary } from '../i18n/translations';
 import { firestoreRepository } from '../services/firestoreRepository';
 import {
@@ -33,12 +45,14 @@ import {
   CustomerOrder,
   CustomerOrderFulfillmentType,
   CustomerOrderItem,
+  CustomerOrderPaymentMethod,
   CustomerOrderStatus,
   Language,
   StorefrontInfo,
   StorefrontProduct,
   ThemeMode,
 } from '../types/database';
+import { sanitizeFilename } from '../utils/security';
 import { getSafeProductImageUrl } from '../utils/productImage';
 import {
   clampProductQty,
@@ -48,6 +62,7 @@ import {
 } from '../utils/unitHelpers';
 import { DeliveryMapCoordinates, DeliveryMapPicker } from './DeliveryMapPicker';
 import { OrderChatPanel } from './OrderChatPanel';
+import { OfflineIndicator, PWAInstallButton } from './PWAInstallBanner';
 
 interface CustomerPortalViewProps {
   lang: Language;
@@ -67,6 +82,143 @@ const PROGRESS_STEPS: CustomerOrderStatus[] = [
   'processing',
   'in_transit',
   'completed',
+];
+
+interface ProductCardTheme {
+  accentBar: string;
+  cardOuter: string;
+  imageFrame: string;
+  infoBox: string;
+  infoDivider: string;
+  catText: string;
+  skuBadge: string;
+  addBtn: string;
+  cartRing: string;
+  cartRow: string;
+  dotColor: string;
+}
+
+const PRODUCT_CARD_THEMES: ProductCardTheme[] = [
+  {
+    accentBar: 'bg-emerald-600 dark:bg-emerald-500',
+    cardOuter:
+      'bg-emerald-50/80 border-emerald-300 hover:border-emerald-400 dark:bg-emerald-950/30 dark:border-emerald-700/80 dark:hover:border-emerald-500',
+    imageFrame: 'border-emerald-200/90 dark:border-emerald-800/70',
+    infoBox: 'bg-emerald-100/75 dark:bg-emerald-950/60',
+    infoDivider: 'border-emerald-200/90 dark:border-emerald-800/80',
+    catText: 'text-emerald-800 dark:text-emerald-300',
+    skuBadge:
+      'bg-white/90 text-emerald-900 border-emerald-200 dark:bg-emerald-900/60 dark:text-emerald-200 dark:border-emerald-700',
+    addBtn: 'bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500',
+    cartRing: 'ring-2 ring-emerald-500/70 border-emerald-500',
+    cartRow: 'border-l-4 border-l-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/25',
+    dotColor: 'bg-emerald-500',
+  },
+  {
+    accentBar: 'bg-blue-600 dark:bg-blue-500',
+    cardOuter:
+      'bg-blue-50/80 border-blue-300 hover:border-blue-400 dark:bg-blue-950/30 dark:border-blue-700/80 dark:hover:border-blue-500',
+    imageFrame: 'border-blue-200/90 dark:border-blue-800/70',
+    infoBox: 'bg-blue-100/75 dark:bg-blue-950/60',
+    infoDivider: 'border-blue-200/90 dark:border-blue-800/80',
+    catText: 'text-blue-800 dark:text-blue-300',
+    skuBadge:
+      'bg-white/90 text-blue-900 border-blue-200 dark:bg-blue-900/60 dark:text-blue-200 dark:border-blue-700',
+    addBtn: 'bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500',
+    cartRing: 'ring-2 ring-blue-500/70 border-blue-500',
+    cartRow: 'border-l-4 border-l-blue-500 bg-blue-50/40 dark:bg-blue-950/25',
+    dotColor: 'bg-blue-500',
+  },
+  {
+    accentBar: 'bg-amber-500 dark:bg-amber-500',
+    cardOuter:
+      'bg-amber-50/85 border-amber-300 hover:border-amber-400 dark:bg-amber-950/30 dark:border-amber-700/80 dark:hover:border-amber-500',
+    imageFrame: 'border-amber-200/90 dark:border-amber-800/70',
+    infoBox: 'bg-amber-100/80 dark:bg-amber-950/60',
+    infoDivider: 'border-amber-200/90 dark:border-amber-800/80',
+    catText: 'text-amber-900 dark:text-amber-300',
+    skuBadge:
+      'bg-white/90 text-amber-900 border-amber-200 dark:bg-amber-900/60 dark:text-amber-200 dark:border-amber-700',
+    addBtn: 'bg-amber-700 hover:bg-amber-800 dark:bg-amber-600 dark:hover:bg-amber-500',
+    cartRing: 'ring-2 ring-amber-500/70 border-amber-500',
+    cartRow: 'border-l-4 border-l-amber-500 bg-amber-50/40 dark:bg-amber-950/25',
+    dotColor: 'bg-amber-500',
+  },
+  {
+    accentBar: 'bg-indigo-600 dark:bg-indigo-500',
+    cardOuter:
+      'bg-indigo-50/80 border-indigo-300 hover:border-indigo-400 dark:bg-indigo-950/30 dark:border-indigo-700/80 dark:hover:border-indigo-500',
+    imageFrame: 'border-indigo-200/90 dark:border-indigo-800/70',
+    infoBox: 'bg-indigo-100/75 dark:bg-indigo-950/60',
+    infoDivider: 'border-indigo-200/90 dark:border-indigo-800/80',
+    catText: 'text-indigo-800 dark:text-indigo-300',
+    skuBadge:
+      'bg-white/90 text-indigo-900 border-indigo-200 dark:bg-indigo-900/60 dark:text-indigo-200 dark:border-indigo-700',
+    addBtn: 'bg-indigo-700 hover:bg-indigo-800 dark:bg-indigo-600 dark:hover:bg-indigo-500',
+    cartRing: 'ring-2 ring-indigo-500/70 border-indigo-500',
+    cartRow: 'border-l-4 border-l-indigo-500 bg-indigo-50/40 dark:bg-indigo-950/25',
+    dotColor: 'bg-indigo-500',
+  },
+  {
+    accentBar: 'bg-rose-600 dark:bg-rose-500',
+    cardOuter:
+      'bg-rose-50/80 border-rose-300 hover:border-rose-400 dark:bg-rose-950/30 dark:border-rose-700/80 dark:hover:border-rose-500',
+    imageFrame: 'border-rose-200/90 dark:border-rose-800/70',
+    infoBox: 'bg-rose-100/75 dark:bg-rose-950/60',
+    infoDivider: 'border-rose-200/90 dark:border-rose-800/80',
+    catText: 'text-rose-800 dark:text-rose-300',
+    skuBadge:
+      'bg-white/90 text-rose-900 border-rose-200 dark:bg-rose-900/60 dark:text-rose-200 dark:border-rose-700',
+    addBtn: 'bg-rose-700 hover:bg-rose-800 dark:bg-rose-600 dark:hover:bg-rose-500',
+    cartRing: 'ring-2 ring-rose-500/70 border-rose-500',
+    cartRow: 'border-l-4 border-l-rose-500 bg-rose-50/40 dark:bg-rose-950/25',
+    dotColor: 'bg-rose-500',
+  },
+  {
+    accentBar: 'bg-teal-600 dark:bg-teal-500',
+    cardOuter:
+      'bg-teal-50/80 border-teal-300 hover:border-teal-400 dark:bg-teal-950/30 dark:border-teal-700/80 dark:hover:border-teal-500',
+    imageFrame: 'border-teal-200/90 dark:border-teal-800/70',
+    infoBox: 'bg-teal-100/75 dark:bg-teal-950/60',
+    infoDivider: 'border-teal-200/90 dark:border-teal-800/80',
+    catText: 'text-teal-800 dark:text-teal-300',
+    skuBadge:
+      'bg-white/90 text-teal-900 border-teal-200 dark:bg-teal-900/60 dark:text-teal-200 dark:border-teal-700',
+    addBtn: 'bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500',
+    cartRing: 'ring-2 ring-teal-500/70 border-teal-500',
+    cartRow: 'border-l-4 border-l-teal-500 bg-teal-50/40 dark:bg-teal-950/25',
+    dotColor: 'bg-teal-500',
+  },
+  {
+    accentBar: 'bg-violet-600 dark:bg-violet-500',
+    cardOuter:
+      'bg-violet-50/80 border-violet-300 hover:border-violet-400 dark:bg-violet-950/30 dark:border-violet-700/80 dark:hover:border-violet-500',
+    imageFrame: 'border-violet-200/90 dark:border-violet-800/70',
+    infoBox: 'bg-violet-100/75 dark:bg-violet-950/60',
+    infoDivider: 'border-violet-200/90 dark:border-violet-800/80',
+    catText: 'text-violet-800 dark:text-violet-300',
+    skuBadge:
+      'bg-white/90 text-violet-900 border-violet-200 dark:bg-violet-900/60 dark:text-violet-200 dark:border-violet-700',
+    addBtn: 'bg-violet-700 hover:bg-violet-800 dark:bg-violet-600 dark:hover:bg-violet-500',
+    cartRing: 'ring-2 ring-violet-500/70 border-violet-500',
+    cartRow: 'border-l-4 border-l-violet-500 bg-violet-50/40 dark:bg-violet-950/25',
+    dotColor: 'bg-violet-500',
+  },
+  {
+    accentBar: 'bg-orange-600 dark:bg-orange-500',
+    cardOuter:
+      'bg-orange-50/80 border-orange-300 hover:border-orange-400 dark:bg-orange-950/30 dark:border-orange-700/80 dark:hover:border-orange-500',
+    imageFrame: 'border-orange-200/90 dark:border-orange-800/70',
+    infoBox: 'bg-orange-100/75 dark:bg-orange-950/60',
+    infoDivider: 'border-orange-200/90 dark:border-orange-800/80',
+    catText: 'text-orange-800 dark:text-orange-300',
+    skuBadge:
+      'bg-white/90 text-orange-900 border-orange-200 dark:bg-orange-900/60 dark:text-orange-200 dark:border-orange-700',
+    addBtn: 'bg-orange-700 hover:bg-orange-800 dark:bg-orange-600 dark:hover:bg-orange-500',
+    cartRing: 'ring-2 ring-orange-500/70 border-orange-500',
+    cartRow: 'border-l-4 border-l-orange-500 bg-orange-50/40 dark:bg-orange-950/25',
+    dotColor: 'bg-orange-500',
+  },
 ];
 
 export function CustomerPortalView({
@@ -110,12 +262,19 @@ export function CustomerPortalView({
   const [orderAddress, setOrderAddress] = useState('');
   const [deliveryLocation, setDeliveryLocation] = useState<DeliveryMapCoordinates | null>(null);
   const [orderNotes, setOrderNotes] = useState('');
+  const [paymentMethod] = useState<CustomerOrderPaymentMethod>('mobile_money');
+  const [paymentReference, setPaymentReference] = useState('');
+  const [copiedLipa, setCopiedLipa] = useState(false);
   const [placingOrder, setPlacingOrder] = useState(false);
 
   // Orders & chat state
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [activeChatOrderId, setActiveChatOrderId] = useState<string | null>(null);
   const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
+  const [cancelTargetOrder, setCancelTargetOrder] = useState<CustomerOrder | null>(null);
+  const [cancelReasonDraft, setCancelReasonDraft] = useState('');
+  const [cancellingOrder, setCancellingOrder] = useState(false);
+  const [receiptOrder, setReceiptOrder] = useState<CustomerOrder | null>(null);
   const [previewProduct, setPreviewProduct] = useState<StorefrontProduct | null>(null);
 
   useEffect(() => {
@@ -184,14 +343,40 @@ export function CustomerPortalView({
     });
   }, [products, search, selectedCategory]);
 
+  // Assign each product a distinct theme index in catalog order so neighboring cards
+  // in 2-col and 3-col grids never share the same color, and cart/preview echo the exact card color.
+  const productThemeMap = useMemo(() => {
+    const map = new Map<string, ProductCardTheme>();
+    products.forEach((p, idx) => {
+      map.set(p.id, PRODUCT_CARD_THEMES[idx % PRODUCT_CARD_THEMES.length]);
+    });
+    return map;
+  }, [products]);
+
+  const getProductTheme = (productId: string, fallbackIndex = 0): ProductCardTheme =>
+    productThemeMap.get(productId) ??
+    PRODUCT_CARD_THEMES[fallbackIndex % PRODUCT_CARD_THEMES.length];
+
   const cartItems = useMemo(() => Array.from(cart.values()), [cart]);
-  const cartTotal = useMemo(
+  const cartSubtotal = useMemo(
     () =>
       Math.round(
         cartItems.reduce((sum, entry) => sum + entry.product.selling_price * entry.quantity, 0) *
           100
       ) / 100,
     [cartItems]
+  );
+  const appliedDeliveryFee = useMemo(() => {
+    if (cartItems.length === 0 || fulfillmentType !== 'delivery') return 0;
+    const raw = Number(storefront?.delivery_fee ?? 0);
+    return Math.max(
+      0,
+      Math.round((raw > 0 ? raw : DEFAULT_HOME_DELIVERY_FEE) * 100) / 100
+    );
+  }, [cartItems.length, fulfillmentType, storefront?.delivery_fee]);
+  const cartTotal = useMemo(
+    () => Math.round((cartSubtotal + appliedDeliveryFee) * 100) / 100,
+    [cartSubtotal, appliedDeliveryFee]
   );
   const cartCount = cartItems.length;
 
@@ -349,12 +534,18 @@ export function CustomerPortalView({
         resolvedAddress,
         orderNotes.trim(),
         fulfillmentType,
-        fulfillmentType === 'delivery' ? deliveryLocation : null
+        fulfillmentType === 'delivery' ? deliveryLocation : null,
+        {
+          paymentMethod,
+          paymentReference: paymentReference.trim(),
+          deliveryFee: appliedDeliveryFee,
+        }
       );
       setCart(new Map());
       setQtyDrafts({});
       setBudgetDraft('');
       setOrderNotes('');
+      setPaymentReference('');
       setActiveTab('orders');
       onNotify(
         'success',
@@ -380,6 +571,104 @@ export function CustomerPortalView({
     } finally {
       setConfirmingOrderId(null);
     }
+  };
+
+  const handleReorder = (order: CustomerOrder) => {
+    const productById = new Map(products.map((p) => [p.id, p]));
+    const nextCart = new Map(cart);
+    let added = 0;
+    for (const item of order.items) {
+      const liveProd = productById.get(item.product_id);
+      if (!liveProd || liveProd.stock_quantity <= 0) continue;
+      const meta = getUnitMeta(liveProd.unit, liveProd.selling_price, liveProd.stock_quantity);
+      const currentQty = nextCart.get(liveProd.id)?.quantity ?? 0;
+      const targetQty = clampProductQty(currentQty + item.quantity, meta, liveProd.stock_quantity);
+      if (targetQty > 0) {
+        nextCart.set(liveProd.id, { product: liveProd, quantity: targetQty });
+        added += 1;
+      }
+    }
+    if (added === 0) {
+      onNotify('error', t.customerPortal.outOfStock);
+      return;
+    }
+    setCart(nextCart);
+    setActiveTab('shop');
+    onNotify('success', t.customerPortal.reorderSuccess);
+  };
+
+  const handleConfirmCancelOrder = async () => {
+    if (!cancelTargetOrder) return;
+    setCancellingOrder(true);
+    try {
+      await firestoreRepository.cancelCustomerOrder(
+        cancelTargetOrder.id,
+        cancelReasonDraft.trim() || 'Cancelled by customer'
+      );
+      onNotify(
+        'success',
+        t.customerPortal.orderCancelledSuccess.replace('{number}', cancelTargetOrder.order_number)
+      );
+      setCancelTargetOrder(null);
+      setCancelReasonDraft('');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : t.common.errorGeneric);
+    } finally {
+      setCancellingOrder(false);
+    }
+  };
+
+  const handleDownloadReceiptTxt = (order: CustomerOrder) => {
+    const lines = [
+      storeName,
+      storefront?.address || '',
+      storefront?.phone ? `Tel: ${storefront.phone}` : '',
+      '--------------------------------',
+      `${t.orders.orderNo}: ${order.order_number}`,
+      `${t.orders.customer}: ${order.customer_name} (${order.customer_phone})`,
+      `${t.orders.fulfillmentLabel}: ${
+        order.fulfillment_type === 'pickup'
+          ? t.customerPortal.pickupBadge
+          : t.customerPortal.deliveryBadge
+      }`,
+      `${t.orders.deliveryLocation}: ${order.delivery_address}`,
+      `${t.customerPortal.paymentMethodLabel}: ${SELCOM_PAYMENT_LABEL}${
+        order.payment_reference ? ` (${order.payment_reference})` : ''
+      }`,
+      '--------------------------------',
+      ...order.items.map(
+        (it) =>
+          `${formatQuantity(it.quantity)} ${it.unit} x ${
+            lang === 'sw' ? it.name_sw : it.name_en
+          } = ${formatMoney(it.line_total, order.currency_code)}`
+      ),
+      '--------------------------------',
+      ...(Number(order.delivery_fee || 0) > 0
+        ? [
+            `${t.customerPortal.subtotalLabel}: ${formatMoney(
+              order.subtotal_amount ?? Math.max(0, order.total_amount - Number(order.delivery_fee || 0)),
+              order.currency_code
+            )}`,
+            `${t.customerPortal.deliveryFeeLabel}: ${formatMoney(
+              Number(order.delivery_fee || 0),
+              order.currency_code
+            )}`,
+            t.customerPortal.deliveryFeeNote,
+          ]
+        : []),
+      `${t.customerPortal.totalLabel}: ${formatMoney(order.total_amount, order.currency_code)}`,
+      '',
+    ].filter(Boolean);
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${sanitizeFilename(order.order_number)}.txt`;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   const formatDateTime = (iso: string | null) => {
@@ -423,6 +712,8 @@ export function CustomerPortalView({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <OfflineIndicator lang={lang} />
+            <PWAInstallButton lang={lang} compact />
             <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5">
               {(['en', 'sw'] as const).map((code) => (
                 <button
@@ -601,59 +892,90 @@ export function CustomerPortalView({
     );
   }
 
+  const hour = new Date().getHours();
+  const timeGreeting =
+    hour >= 5 && hour < 12
+      ? t.customerPortal.greetingMorning
+      : hour >= 12 && hour < 17
+        ? t.customerPortal.greetingAfternoon
+        : t.customerPortal.greetingEvening;
+
   // Authenticated Customer Portal (Catalog + Delivery Cart + Order Tracking + Live Chat)
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="h-8 w-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-display font-bold text-xs shrink-0">
-              {storeName.slice(0, 2).toUpperCase()}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 divide-y divide-slate-100 dark:divide-slate-800/80">
+          {/* Row 1: Greeting + Customer Full Name + Phone Number */}
+          <div className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/logo.png"
+                alt={storeName}
+                className="h-9 w-9 rounded-lg object-cover shrink-0 shadow-xs"
+              />
+              <div className="min-w-0">
+                <div className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-50 tracking-tight leading-snug">
+                  <span className="text-emerald-700 dark:text-emerald-400">{timeGreeting},</span>{' '}
+                  <span>{customer.full_name}</span>
+                  {customer.phone && (
+                    <span className="text-slate-500 dark:text-slate-400 font-mono text-xs sm:text-sm font-semibold">
+                      , {customer.phone}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
-            <div className="min-w-0">
-              <div className="font-display text-sm sm:text-base font-bold tracking-tight truncate">
-                {storeName}
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {customer.full_name} · {customer.phone}
-              </div>
+            <div className="hidden sm:block text-xs font-semibold text-slate-500 dark:text-slate-400 tracking-wide uppercase truncate">
+              {storeName}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5">
-              {(['en', 'sw'] as const).map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => onToggleLang(code)}
-                  className={`px-2 py-1 rounded-md text-[11px] font-semibold uppercase ${
-                    lang === code
-                      ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {code}
-                </button>
-              ))}
+          {/* Row 2: Language Switch, Dark Theme Toggle, and Log Out Button */}
+          <div className="py-2 flex items-center justify-between gap-3">
+            <span className="sm:hidden text-[11px] font-semibold text-slate-500 dark:text-slate-400 tracking-wide uppercase truncate">
+              {storeName}
+            </span>
+            <div className="flex items-center gap-2 sm:ml-auto">
+              <OfflineIndicator lang={lang} />
+              <PWAInstallButton lang={lang} compact />
+              <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5">
+                {(['en', 'sw'] as const).map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => onToggleLang(code)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold uppercase transition-colors ${
+                      lang === code
+                        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {code}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                aria-label={theme === 'dark' ? t.header.lightMode : t.header.darkMode}
+                title={theme === 'dark' ? t.header.lightMode : t.header.darkMode}
+              >
+                {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">
+                  {theme === 'dark' ? t.header.lightMode : t.header.darkMode}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={onCustomerSignOut}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+                title={t.customerPortal.signOutBtn}
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>{t.customerPortal.signOutBtn}</span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-slate-600 dark:text-slate-300"
-              aria-label={theme === 'dark' ? t.header.lightMode : t.header.darkMode}
-            >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={onCustomerSignOut}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-red-600 hover:border-red-300"
-              title={t.customerPortal.signOutBtn}
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t.customerPortal.signOutBtn}</span>
-            </button>
           </div>
         </div>
       </header>
@@ -757,8 +1079,8 @@ export function CustomerPortalView({
                   {t.customerPortal.liveCatalogEmpty}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {filteredProducts.map((p) => {
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+                  {filteredProducts.map((p, idx) => {
                     const meta = getUnitMeta(p.unit, p.selling_price, p.stock_quantity);
                     const inCart = cart.get(p.id)?.quantity ?? 0;
                     const outOfStock = p.stock_quantity <= 0;
@@ -766,124 +1088,163 @@ export function CustomerPortalView({
                     const catLabel = lang === 'sw' ? p.category_name_sw : p.category_name_en;
                     const lineCost = Math.round(inCart * p.selling_price * 100) / 100;
                     const safeImg = getSafeProductImageUrl(p.image_url);
+                    const cardTheme = getProductTheme(p.id, idx);
                     return (
                       <div
                         key={p.id}
-                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col justify-between transition-shadow hover:shadow-sm"
+                        className={`rounded-2xl border-2 overflow-hidden flex flex-col justify-between shadow-xs transition-all duration-200 hover:shadow-md ${
+                          cardTheme.cardOuter
+                        } ${inCart > 0 ? cardTheme.cartRing : ''}`}
                       >
-                        <div>
+                        {/* Top color-coded identity bar */}
+                        <div className={`h-1.5 w-full ${cardTheme.accentBar}`} aria-hidden="true" />
+
+                        {/* Compact normal-sized framed product thumbnail inside this card's own colored border */}
+                        <div className="pt-2.5 px-3 flex justify-center">
                           {safeImg ? (
                             <button
                               type="button"
                               onClick={() => setPreviewProduct(p)}
-                              className="group relative w-full aspect-[4/3] bg-white border-b border-slate-100 dark:border-slate-800 overflow-hidden flex items-center justify-center focus:outline-none"
+                              className={`group relative h-20 w-20 rounded-xl border bg-white overflow-hidden flex items-center justify-center focus:outline-none shadow-2xs ${cardTheme.imageFrame}`}
                               aria-label={t.customerPortal.viewImage}
                             >
                               <img
                                 src={safeImg}
                                 alt={displayName}
-                                className={`h-full w-full object-contain p-3 transition-transform duration-200 group-hover:scale-105 ${
+                                className={`h-full w-full object-contain p-1.5 transition-transform duration-200 group-hover:scale-105 ${
                                   outOfStock ? 'opacity-50 grayscale' : ''
                                 }`}
                                 loading="lazy"
                               />
-                              <span className="absolute bottom-2 right-2 h-7 w-7 rounded-full bg-slate-900/70 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                                <ZoomIn className="h-3.5 w-3.5" />
+                              <span className="absolute bottom-1 right-1 h-5 w-5 rounded-full bg-slate-900/75 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow-xs">
+                                <ZoomIn className="h-3 w-3" />
                               </span>
                             </button>
                           ) : (
-                            <div className="w-full aspect-[4/3] bg-slate-50 dark:bg-slate-950/60 border-b border-slate-100 dark:border-slate-800 flex flex-col items-center justify-center gap-1 text-slate-300 dark:text-slate-600">
-                              <Package className="h-8 w-8" />
-                              <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                            <div
+                              className={`h-20 w-20 rounded-xl border bg-white/80 dark:bg-slate-900/70 flex flex-col items-center justify-center gap-0.5 text-slate-300 dark:text-slate-600 px-1 text-center ${cardTheme.imageFrame}`}
+                            >
+                              <Package className="h-6 w-6" />
+                              <span className="text-[9px] leading-tight font-medium text-slate-400 dark:text-slate-500">
                                 {t.customerPortal.noPhoto}
                               </span>
                             </div>
                           )}
-
-                          <div className="p-4 pb-2 space-y-1">
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                              {catLabel || p.sku}
-                            </div>
-                            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2">
-                              {displayName}
-                            </h3>
-                            <div className="text-xs text-slate-500 dark:text-slate-400">
-                              {outOfStock
-                                ? t.customerPortal.outOfStock
-                                : `${t.customerPortal.inStock} · ${formatQuantity(p.stock_quantity)} ${meta.label}`}
-                            </div>
-                          </div>
                         </div>
 
-                        <div className="space-y-2 p-4 pt-2.5 border-t border-slate-100 dark:border-slate-800 mt-2">
-                          <div className="flex items-baseline justify-between gap-2">
-                            <div className="font-mono text-sm font-bold text-slate-900 dark:text-slate-50">
-                              {formatMoney(p.selling_price, currency)}{' '}
-                              <span className="font-sans text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                                / {meta.label}
+                        {/* Color-coded details & action box uniquely paired with the photo above */}
+                        <div
+                          className={`mt-2.5 flex-1 flex flex-col justify-between border-t ${cardTheme.infoDivider} ${cardTheme.infoBox}`}
+                        >
+                          <div className="px-3.5 pt-3 pb-2 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide uppercase truncate ${cardTheme.catText}`}
+                              >
+                                <span
+                                  className={`h-2 w-2 rounded-full shrink-0 ${cardTheme.dotColor}`}
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate">{catLabel || meta.label}</span>
+                              </span>
+                              <span
+                                className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0 ${cardTheme.skuBadge}`}
+                              >
+                                {p.sku}
                               </span>
                             </div>
-                            {inCart <= 0 && (
-                              <button
-                                type="button"
-                                disabled={outOfStock}
-                                onClick={() => stepCartQty(p, 1)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-40 px-3 py-1.5 text-xs font-semibold text-white transition-colors shrink-0"
-                              >
-                                <Plus className="h-3.5 w-3.5" />
-                                <span>{t.customerPortal.addToCart}</span>
-                              </button>
-                            )}
+
+                            <h3 className="text-[15px] font-bold text-slate-900 dark:text-white leading-snug line-clamp-2">
+                              {displayName}
+                            </h3>
+
+                            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                                  outOfStock ? 'bg-red-500' : 'bg-emerald-500'
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {outOfStock
+                                  ? t.customerPortal.outOfStock
+                                  : `${t.customerPortal.inStock} · ${formatQuantity(p.stock_quantity)} ${meta.label}`}
+                              </span>
+                            </div>
                           </div>
 
-                          {inCart > 0 && (
-                            <div className="space-y-1.5">
-                              <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 p-1">
+                          <div
+                            className={`space-y-2 px-3.5 py-3 border-t ${cardTheme.infoDivider}`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="font-mono text-[15px] font-extrabold text-slate-900 dark:text-white">
+                                {formatMoney(p.selling_price, currency)}{' '}
+                                <span className="font-sans text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                  / {meta.label}
+                                </span>
+                              </div>
+                              {inCart <= 0 && (
                                 <button
                                   type="button"
-                                  onClick={() => stepCartQty(p, -1)}
-                                  className="h-7 w-7 rounded-md flex items-center justify-center text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 shrink-0"
-                                  aria-label="Decrease quantity"
-                                >
-                                  <Minus className="h-3.5 w-3.5" />
-                                </button>
-                                <div className="flex-1 flex items-center justify-center gap-1 min-w-0">
-                                  <input
-                                    type="number"
-                                    inputMode={meta.allowDecimal ? 'decimal' : 'numeric'}
-                                    step={meta.allowDecimal ? 'any' : '1'}
-                                    min={meta.minQty}
-                                    max={p.stock_quantity > 0 ? p.stock_quantity : undefined}
-                                    value={qtyDrafts[p.id] ?? String(inCart)}
-                                    onChange={(e) => handleQtyInputChange(p, e.target.value)}
-                                    onBlur={() => handleQtyInputBlur(p)}
-                                    className="w-full min-w-0 rounded border border-emerald-200/80 dark:border-emerald-800 bg-white dark:bg-slate-900 px-2 py-1 text-center font-mono text-xs font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
-                                    aria-label={`${t.customerPortal.qtyLabel} (${meta.label})`}
-                                  />
-                                  <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 shrink-0 pr-0.5">
-                                    {meta.label}
-                                  </span>
-                                </div>
-                                <button
-                                  type="button"
+                                  disabled={outOfStock}
                                   onClick={() => stepCartQty(p, 1)}
-                                  disabled={inCart >= p.stock_quantity && p.stock_quantity > 0}
-                                  className="h-7 w-7 rounded-md flex items-center justify-center text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-40 shrink-0"
-                                  aria-label="Increase quantity"
+                                  className={`inline-flex items-center gap-1 rounded-lg disabled:opacity-40 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors shrink-0 ${cardTheme.addBtn}`}
                                 >
                                   <Plus className="h-3.5 w-3.5" />
+                                  <span>{t.customerPortal.addToCart}</span>
                                 </button>
-                              </div>
-                              <div className="flex items-center justify-between text-[11px] font-mono">
-                                <span className="font-sans text-slate-500 dark:text-slate-400">
-                                  {formatQuantity(inCart)} {meta.label}
-                                </span>
-                                <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                                  = {formatMoney(lineCost, currency)}
-                                </span>
-                              </div>
+                              )}
                             </div>
-                          )}
+
+                            {inCart > 0 && (
+                              <div className="space-y-1.5">
+                                <div className="flex items-center gap-1.5 rounded-lg border border-white/80 dark:border-slate-700 bg-white/95 dark:bg-slate-900/90 p-1 shadow-xs">
+                                  <button
+                                    type="button"
+                                    onClick={() => stepCartQty(p, -1)}
+                                    className="h-7 w-7 rounded-md flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                                    aria-label="Decrease quantity"
+                                  >
+                                    <Minus className="h-3.5 w-3.5" />
+                                  </button>
+                                  <div className="flex-1 flex items-center justify-center gap-1 min-w-0">
+                                    <input
+                                      type="number"
+                                      inputMode={meta.allowDecimal ? 'decimal' : 'numeric'}
+                                      step={meta.allowDecimal ? 'any' : '1'}
+                                      min={meta.minQty}
+                                      max={p.stock_quantity > 0 ? p.stock_quantity : undefined}
+                                      value={qtyDrafts[p.id] ?? String(inCart)}
+                                      onChange={(e) => handleQtyInputChange(p, e.target.value)}
+                                      onBlur={() => handleQtyInputBlur(p)}
+                                      className="w-full min-w-0 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 py-1 text-center font-mono text-xs font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
+                                      aria-label={`${t.customerPortal.qtyLabel} (${meta.label})`}
+                                    />
+                                    <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 shrink-0 pr-0.5">
+                                      {meta.label}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => stepCartQty(p, 1)}
+                                    disabled={inCart >= p.stock_quantity && p.stock_quantity > 0}
+                                    className="h-7 w-7 rounded-md flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 shrink-0"
+                                    aria-label="Increase quantity"
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                                <div className="flex items-center justify-between text-[11px] font-mono">
+                                  <span className="font-sans font-medium text-slate-700 dark:text-slate-300">
+                                    {formatQuantity(inCart)} {meta.label}
+                                  </span>
+                                  <span className="font-bold text-slate-900 dark:text-white">
+                                    = {formatMoney(lineCost, currency)}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
                     );
@@ -914,17 +1275,18 @@ export function CustomerPortalView({
               ) : (
                 <form onSubmit={handlePlaceOrder} className="space-y-4">
                   <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
-                    {cartItems.map(({ product, quantity }) => {
+                    {cartItems.map(({ product, quantity }, idx) => {
                       const meta = getUnitMeta(
                         product.unit,
                         product.selling_price,
                         product.stock_quantity
                       );
                       const lineCost = Math.round(product.selling_price * quantity * 100) / 100;
+                      const itemTheme = getProductTheme(product.id, idx);
                       return (
                         <div
                           key={product.id}
-                          className="space-y-1.5 text-xs pb-3 border-b border-slate-100 dark:border-slate-800 last:border-b-0"
+                          className={`space-y-1.5 text-xs rounded-lg p-2.5 border border-slate-200/70 dark:border-slate-800 ${itemTheme.cartRow}`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
@@ -984,7 +1346,27 @@ export function CustomerPortalView({
                   </div>
 
                   <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                    <div className="flex items-center justify-between text-sm font-bold">
+                    <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+                      <span>{t.customerPortal.subtotalLabel}</span>
+                      <span className="font-mono font-semibold">
+                        {formatMoney(cartSubtotal, currency)}
+                      </span>
+                    </div>
+                    {fulfillmentType === 'delivery' && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+                          <span>{t.customerPortal.deliveryFeeLabel}</span>
+                          <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                            {formatMoney(appliedDeliveryFee, currency)}+
+                          </span>
+                        </div>
+                        <div className="rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/35 px-2.5 py-2 text-[11px] leading-snug text-amber-900 dark:text-amber-200 flex items-start gap-1.5">
+                          <Truck className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                          <span>{t.customerPortal.deliveryFeeNote}</span>
+                        </div>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between text-sm font-bold pt-1 border-t border-slate-100 dark:border-slate-800/80">
                       <span>{t.customerPortal.totalLabel}</span>
                       <span className="font-mono text-emerald-700 dark:text-emerald-400">
                         {formatMoney(cartTotal, currency)}
@@ -1132,6 +1514,75 @@ export function CustomerPortalView({
                       placeholder={t.customerPortal.deliveryNotesPlaceholder}
                       className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
                     />
+                  </div>
+
+                  {/* Official Payment Account (Selcom Lipa Namba Only) */}
+                  <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      {t.customerPortal.paymentMethodLabel}
+                    </label>
+
+                    <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/80 dark:bg-emerald-950/35 p-3.5 text-xs space-y-2">
+                      <div className="flex items-center gap-1.5 font-semibold text-emerald-900 dark:text-emerald-200">
+                        <Smartphone className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <span>{t.customerPortal.paymentInstructionsTitle}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200/80 dark:border-emerald-900 px-3 py-2">
+                        <div>
+                          <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-medium">
+                            Selcom Lipa Namba
+                          </div>
+                          <div className="font-mono text-base font-bold text-slate-900 dark:text-slate-50 tracking-wider">
+                            {SELCOM_LIPA_NUMBER}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(SELCOM_LIPA_NUMBER);
+                              setCopiedLipa(true);
+                              setTimeout(() => setCopiedLipa(false), 2000);
+                            } catch {
+                              // ignore clipboard restrictions
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors shrink-0"
+                        >
+                          {copiedLipa ? (
+                            <>
+                              <Check className="h-3 w-3" />
+                              <span>{t.customerPortal.copiedLipaNumber}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              <span>{t.customerPortal.copyLipaNumber}</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <div className="text-[11px] text-emerald-900 dark:text-emerald-200 flex items-center justify-between">
+                        <span className="text-emerald-700 dark:text-emerald-300">
+                          {lang === 'sw' ? 'Jina la Akaunti' : 'Account Name'}:
+                        </span>
+                        <span className="font-bold">{SELCOM_ACCOUNT_NAME}</span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                        {t.customerPortal.paymentRefLabel}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={paymentReference}
+                        onChange={(e) => setPaymentReference(e.target.value)}
+                        placeholder={t.customerPortal.paymentRefPlaceholder}
+                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+                      />
+                    </div>
                   </div>
 
                   <button
@@ -1357,7 +1808,7 @@ export function CustomerPortalView({
                           </div>
                         </div>
 
-                        {/* Actions: Received Confirmation + Live Chat */}
+                        {/* Actions: Receipt, Reorder, Cancel Pending, Received Confirmation + Live Chat */}
                         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
                             {order.status === 'completed' && order.received_at
@@ -1369,7 +1820,39 @@ export function CustomerPortalView({
                                 : ''}
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setReceiptOrder(order)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+                            >
+                              <FileText className="h-3.5 w-3.5 text-slate-500" />
+                              <span>{t.customerPortal.viewReceiptBtn}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleReorder(order)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                              <span>{t.customerPortal.reorderBtn}</span>
+                            </button>
+
+                            {order.status === 'pending' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCancelTargetOrder(order);
+                                  setCancelReasonDraft('');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 dark:border-red-900/70 bg-white dark:bg-slate-900 hover:bg-red-50 dark:hover:bg-red-950/30 px-2.5 py-2 text-xs font-semibold text-red-600 dark:text-red-400"
+                              >
+                                <XCircle className="h-3.5 w-3.5" />
+                                <span>{t.customerPortal.cancelOrderBtn}</span>
+                              </button>
+                            )}
+
                             <button
                               type="button"
                               onClick={() =>
@@ -1428,64 +1911,246 @@ export function CustomerPortalView({
       </main>
 
       {/* Product Image Preview Modal */}
-      {previewProduct && getSafeProductImageUrl(previewProduct.image_url) && (
+      {previewProduct && getSafeProductImageUrl(previewProduct.image_url) && (() => {
+        const previewTheme = getProductTheme(previewProduct.id);
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPreviewProduct(null);
+            }}
+          >
+            <div
+              className={`w-full max-w-sm rounded-2xl border-2 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden ${previewTheme.cardOuter}`}
+            >
+              <div className={`h-2 w-full ${previewTheme.accentBar}`} aria-hidden="true" />
+              <div
+                className={`flex items-center justify-between px-4 py-3 border-b gap-2 ${previewTheme.infoBox} ${previewTheme.infoDivider}`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`h-2 w-2 rounded-full shrink-0 ${previewTheme.dotColor}`}
+                      aria-hidden="true"
+                    />
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                      {lang === 'sw' ? previewProduct.name_sw : previewProduct.name_en}
+                    </h3>
+                  </div>
+                  <p className={`text-[11px] font-mono pl-4 ${previewTheme.catText}`}>
+                    {previewProduct.sku}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewProduct(null)}
+                  aria-label={t.customerPortal.closePreview}
+                  className="rounded-lg p-1.5 text-slate-500 hover:bg-white/70 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-100 shrink-0"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="bg-white p-4 flex items-center justify-center h-56">
+                <img
+                  src={getSafeProductImageUrl(previewProduct.image_url)}
+                  alt={lang === 'sw' ? previewProduct.name_sw : previewProduct.name_en}
+                  className="max-h-full max-w-full object-contain"
+                />
+              </div>
+              <div
+                className={`flex items-center justify-between gap-3 px-4 py-3.5 border-t ${previewTheme.infoBox} ${previewTheme.infoDivider}`}
+              >
+                <div>
+                  <div className="font-mono text-base font-extrabold text-slate-900 dark:text-white">
+                    {formatMoney(previewProduct.selling_price, currency)}{' '}
+                    <span className="font-sans text-xs font-medium text-slate-600 dark:text-slate-300">
+                      / {getUnitMeta(previewProduct.unit, previewProduct.selling_price, previewProduct.stock_quantity).label}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                    {previewProduct.stock_quantity <= 0
+                      ? t.customerPortal.outOfStock
+                      : `${t.customerPortal.inStock} · ${formatQuantity(previewProduct.stock_quantity)} ${getUnitMeta(previewProduct.unit, previewProduct.selling_price, previewProduct.stock_quantity).label}`}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={previewProduct.stock_quantity <= 0}
+                  onClick={() => {
+                    stepCartQty(previewProduct, 1);
+                    setPreviewProduct(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg disabled:opacity-40 px-4 py-2 text-xs font-semibold text-white transition-colors shrink-0 ${previewTheme.addBtn}`}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{t.customerPortal.addToCart}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+      {/* Cancel Pending Order Confirmation Modal */}
+      {cancelTargetOrder && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPreviewProduct(null);
-          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-slate-800 gap-2">
-              <div className="min-w-0">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                  {lang === 'sw' ? previewProduct.name_sw : previewProduct.name_en}
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {t.customerPortal.cancelConfirmTitle} ({cancelTargetOrder.order_number})
                 </h3>
-                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                  {previewProduct.sku}
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {t.customerPortal.cancelConfirmDesc}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setPreviewProduct(null)}
-                aria-label={t.customerPortal.closePreview}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+                disabled={cancellingOrder}
+                onClick={() => setCancelTargetOrder(null)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                aria-label={t.common.close}
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="bg-white p-6 flex items-center justify-center aspect-square">
-              <img
-                src={getSafeProductImageUrl(previewProduct.image_url)}
-                alt={lang === 'sw' ? previewProduct.name_sw : previewProduct.name_en}
-                className="max-h-full max-w-full object-contain"
-              />
+            <input
+              type="text"
+              maxLength={300}
+              disabled={cancellingOrder}
+              value={cancelReasonDraft}
+              onChange={(e) => setCancelReasonDraft(e.target.value)}
+              placeholder={t.customerPortal.cancelReasonPlaceholder}
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={cancellingOrder}
+                onClick={() => setCancelTargetOrder(null)}
+                className="rounded-lg border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                {t.common.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={cancellingOrder}
+                onClick={handleConfirmCancelOrder}
+                className="rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white"
+              >
+                {t.customerPortal.confirmCancelBtn}
+              </button>
             </div>
-            <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
+          </div>
+        </div>
+      )}
+
+      {/* Customer Order Receipt Modal */}
+      {receiptOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">
               <div>
-                <div className="font-mono text-base font-bold text-slate-900 dark:text-slate-50">
-                  {formatMoney(previewProduct.selling_price, currency)}{' '}
-                  <span className="font-sans text-xs font-normal text-slate-500 dark:text-slate-400">
-                    / {getUnitMeta(previewProduct.unit, previewProduct.selling_price, previewProduct.stock_quantity).label}
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {previewProduct.stock_quantity <= 0
-                    ? t.customerPortal.outOfStock
-                    : `${t.customerPortal.inStock} · ${formatQuantity(previewProduct.stock_quantity)} ${getUnitMeta(previewProduct.unit, previewProduct.selling_price, previewProduct.stock_quantity).label}`}
-                </div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {t.customerPortal.receiptTitle}
+                </h3>
+                <p className="text-xs font-mono text-slate-500">{receiptOrder.order_number}</p>
               </div>
               <button
                 type="button"
-                disabled={previewProduct.stock_quantity <= 0}
-                onClick={() => {
-                  stepCartQty(previewProduct, 1);
-                  setPreviewProduct(null);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 px-4 py-2 text-xs font-semibold text-white transition-colors shrink-0"
+                onClick={() => setReceiptOrder(null)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                aria-label={t.common.close}
               >
-                <Plus className="h-3.5 w-3.5" />
-                <span>{t.customerPortal.addToCart}</span>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs font-mono max-h-[70vh] overflow-y-auto">
+              <div className="text-center space-y-0.5 pb-2 border-b border-dashed border-slate-300 dark:border-slate-700">
+                <div className="font-sans text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {storeName}
+                </div>
+                {storefront?.address && (
+                  <div className="font-sans text-[11px] text-slate-500">{storefront.address}</div>
+                )}
+                {storefront?.phone && (
+                  <div className="text-[11px] text-slate-500">{storefront.phone}</div>
+                )}
+              </div>
+              <div className="space-y-1 text-slate-600 dark:text-slate-300">
+                <div>{receiptOrder.customer_name} · {receiptOrder.customer_phone}</div>
+                <div>{formatDateTime(receiptOrder.created_at)}</div>
+                <div>{receiptOrder.delivery_address}</div>
+                <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                  {t.customerPortal.paymentMethodLabel}: {SELCOM_PAYMENT_LABEL}
+                  {receiptOrder.payment_reference ? ` (${receiptOrder.payment_reference})` : ''}
+                </div>
+              </div>
+              <div className="border-t border-b border-dashed border-slate-300 dark:border-slate-700 py-2 space-y-1.5">
+                {receiptOrder.items.map((it, i) => (
+                  <div key={`${receiptOrder.id}-rcp-${i}`} className="flex justify-between gap-2">
+                    <span className="font-sans truncate">
+                      {formatQuantity(it.quantity)} {it.unit} × {lang === 'sw' ? it.name_sw : it.name_en}
+                    </span>
+                    <span className="shrink-0">
+                      {formatMoney(it.line_total, receiptOrder.currency_code)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-1">
+                {Number(receiptOrder.delivery_fee || 0) > 0 && (
+                  <>
+                    <div className="flex justify-between">
+                      <span>{t.customerPortal.subtotalLabel}</span>
+                      <span>
+                        {formatMoney(
+                          receiptOrder.subtotal_amount ??
+                            Math.max(0, receiptOrder.total_amount - Number(receiptOrder.delivery_fee || 0)),
+                          receiptOrder.currency_code
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>{t.customerPortal.deliveryFeeLabel}</span>
+                      <span>
+                        {formatMoney(Number(receiptOrder.delivery_fee || 0), receiptOrder.currency_code)}
+                      </span>
+                    </div>
+                    <div className="font-sans text-[10px] text-amber-700 dark:text-amber-300 leading-snug pt-0.5">
+                      {t.customerPortal.deliveryFeeNote}
+                    </div>
+                  </>
+                )}
+                <div className="flex justify-between text-sm font-bold text-slate-900 dark:text-slate-100 pt-1">
+                  <span>{t.customerPortal.totalLabel}</span>
+                  <span>{formatMoney(receiptOrder.total_amount, receiptOrder.currency_code)}</span>
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 px-5 py-3 border-t border-slate-200 dark:border-slate-800 print:hidden">
+              <button
+                type="button"
+                onClick={() => handleDownloadReceiptTxt(receiptOrder)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>{t.customerPortal.downloadTxtBtn}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs font-semibold text-white"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>{t.customerPortal.printBtn}</span>
               </button>
             </div>
           </div>

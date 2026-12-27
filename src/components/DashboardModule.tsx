@@ -14,6 +14,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Lock,
+  Package,
   Receipt,
   ShoppingBag,
   TrendingDown,
@@ -62,6 +63,7 @@ export function DashboardModule({
   const [periodDays, setPeriodDays] = useState<7 | 14 | 30>(7);
 
   const canViewProfit = permissions.has('finance.view_profit');
+  const canViewCost = permissions.has('inventory.view_cost');
   const canViewInventory = permissions.has('inventory.view');
   const canSell = permissions.has('pos.sell');
   const canViewSales = permissions.has('sales.view') || canSell;
@@ -73,6 +75,8 @@ export function DashboardModule({
     d.setHours(0, 0, 0, 0);
     return d;
   }, [periodDays]);
+
+  const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
 
   const filteredSales = useMemo(
     () => sales.filter((s) => new Date(s.created_at) >= cutoffDate),
@@ -93,12 +97,28 @@ export function DashboardModule({
     [filteredSales]
   );
 
+  const totalCogs = useMemo(() => {
+    if (!canViewProfit || !canViewCost) return 0;
+    const saleIdSet = new Set(filteredSales.map((s) => s.id));
+    let sum = 0;
+    for (const item of saleItems) {
+      if (!saleIdSet.has(item.sale_id)) continue;
+      const netQty = Math.max(0, Number(item.quantity || 0) - Number(item.returned_quantity || 0));
+      if (netQty <= 0) continue;
+      const unitCost = Number(item.unit_cost ?? productMap.get(item.product_id)?.buying_price ?? 0);
+      sum += netQty * unitCost;
+    }
+    return Math.round(sum * 100) / 100;
+  }, [canViewProfit, canViewCost, filteredSales, saleItems, productMap]);
+
   const totalExpenses = useMemo(
     () => filteredExpenses.reduce((sum, e) => sum + Number(e.amount || 0), 0),
     [filteredExpenses]
   );
 
-  const netProfit = totalRevenue - totalExpenses;
+  const grossProfit = canViewCost ? totalRevenue - totalCogs : totalRevenue;
+  const grossMarginPct = totalRevenue > 0 ? Math.round((grossProfit / totalRevenue) * 100) : 0;
+  const netProfit = grossProfit - totalExpenses;
 
   const lowStockProducts = useMemo(
     () =>
@@ -181,15 +201,43 @@ export function DashboardModule({
 
   const recentSales = useMemo(() => sales.slice(0, 6), [sales]);
 
-  const kpis = [
+  const kpis: Array<{
+    label: string;
+    value: string;
+    subtext?: string;
+    icon: typeof TrendingUp;
+    tone: string;
+  }> = [
     ...(canViewProfit
       ? [
           {
             label: t.dashboard.kpiRevenue,
             value: formatMoney(totalRevenue, currency),
+            subtext: t.dashboard.netAfterRefunds,
             icon: TrendingUp,
             tone: 'text-emerald-600 dark:text-emerald-400',
           },
+          ...(canViewCost
+            ? [
+                {
+                  label: t.dashboard.kpiCogs,
+                  value: formatMoney(totalCogs, currency),
+                  subtext: t.dashboard.cogsHint,
+                  icon: Package,
+                  tone: 'text-slate-600 dark:text-slate-400',
+                },
+                {
+                  label: t.dashboard.kpiGrossProfit,
+                  value: formatMoney(grossProfit, currency),
+                  subtext: `${t.dashboard.grossMarginSub}: ${grossMarginPct}%`,
+                  icon: TrendingUp,
+                  tone:
+                    grossProfit >= 0
+                      ? 'text-teal-600 dark:text-teal-400'
+                      : 'text-red-600 dark:text-red-400',
+                },
+              ]
+            : []),
           {
             label: t.dashboard.kpiExpenses,
             value: formatMoney(totalExpenses, currency),
@@ -199,6 +247,7 @@ export function DashboardModule({
           {
             label: t.dashboard.kpiNetProfit,
             value: formatMoney(netProfit, currency),
+            subtext: canViewCost ? t.dashboard.netProfitFormula : undefined,
             icon: Wallet,
             tone: netProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400',
           },
@@ -272,13 +321,13 @@ export function DashboardModule({
 
       {/* Role-scoped KPI Strip */}
       {kpis.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {kpis.map((kpi) => {
             const Icon = kpi.icon;
             return (
               <div
                 key={kpi.label}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between gap-3"
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between gap-2.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
@@ -286,8 +335,15 @@ export function DashboardModule({
                   </span>
                   <Icon className={`h-4 w-4 shrink-0 ${kpi.tone}`} />
                 </div>
-                <div className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 font-mono tabular-nums">
-                  {kpi.value}
+                <div>
+                  <div className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 font-mono tabular-nums">
+                    {kpi.value}
+                  </div>
+                  {kpi.subtext && (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 truncate">
+                      {kpi.subtext}
+                    </div>
+                  )}
                 </div>
               </div>
             );

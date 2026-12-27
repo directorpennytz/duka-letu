@@ -773,11 +773,11 @@ export function CustomersModule({
                   }
                   className={INPUT_CLASS}
                 >
-                  <option value="cash">{t.paymentMethods.cash}</option>
                   <option value="mobile_money">{t.paymentMethods.mobile_money}</option>
-                  <option value="card">{t.paymentMethods.card}</option>
-                  <option value="bank_transfer">{t.paymentMethods.bank_transfer}</option>
                 </select>
+                <p className="mt-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                  Selcom Lipa Namba: 70105879 · Penius Nkungu
+                </p>
               </div>
 
               <div>

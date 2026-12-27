@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Banknote,
-  Building2,
-  CreditCard,
+  Camera,
   Minus,
   Package,
   PauseCircle,
@@ -16,6 +14,7 @@ import {
   WalletCards,
   X,
 } from 'lucide-react';
+import { SELCOM_ACCOUNT_NAME, SELCOM_LIPA_NUMBER } from '../constants/payment';
 import { formatMoney, getDictionary } from '../i18n/translations';
 import {
   CartItem,
@@ -32,6 +31,8 @@ import {
   StoreSettings,
 } from '../types/database';
 import { getSafeProductImageUrl } from '../utils/productImage';
+import { playScanBeep } from '../utils/soundAlerts';
+import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { ReceiptModal } from './ReceiptModal';
 import { StockStatusIndicator } from './StockStatusIndicator';
 
@@ -74,10 +75,11 @@ export function PosTerminalModule({
   const [showHeldPanel, setShowHeldPanel] = useState(false);
   const [cartDiscount, setCartDiscount] = useState<number>(0);
   const [customerId, setCustomerId] = useState<string>('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('mobile_money');
   const [customAmountPaid, setCustomAmountPaid] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
@@ -139,7 +141,33 @@ export function PosTerminalModule({
     );
     if (exactMatch && exactMatch.stock_quantity > 0) {
       addToCart(exactMatch);
+      playScanBeep();
       setSearchQuery('');
+    }
+  };
+
+  const handleCameraScanDetected = (code: string) => {
+    const cleaned = code.trim();
+    const q = cleaned.toLowerCase();
+    if (!q) return;
+    const exactMatch = activeProducts.find(
+      (p) => p.barcode.toLowerCase() === q || p.sku.toLowerCase() === q
+    );
+    if (exactMatch) {
+      if (exactMatch.stock_quantity <= 0) {
+        onNotify('info', t.pos.outOfStock);
+        setSearchQuery(cleaned);
+        return;
+      }
+      addToCart(exactMatch);
+      playScanBeep();
+      const prodName = lang === 'sw' ? exactMatch.name_sw : exactMatch.name_en;
+      onNotify('success', t.scanner.scannedSuccess.replace('{name}', prodName));
+      setSearchQuery('');
+    } else {
+      playScanBeep();
+      setSearchQuery(cleaned);
+      onNotify('info', t.scanner.notFound.replace('{code}', cleaned));
     }
   };
 
@@ -298,7 +326,7 @@ export function PosTerminalModule({
       const recordedDebt = totals.balanceDue;
       clearCart();
       setCustomerId('');
-      setPaymentMethod('cash');
+      setPaymentMethod('mobile_money');
       if (recordedDebt > 0) {
         onNotify(
           'success',
@@ -339,11 +367,8 @@ export function PosTerminalModule({
     }
   };
 
-  const paymentOptions: { id: PaymentMethod; icon: typeof Banknote }[] = [
-    { id: 'cash', icon: Banknote },
+  const paymentOptions: { id: PaymentMethod; icon: typeof Smartphone }[] = [
     { id: 'mobile_money', icon: Smartphone },
-    { id: 'card', icon: CreditCard },
-    { id: 'bank_transfer', icon: Building2 },
     { id: 'credit', icon: WalletCards },
   ];
 
@@ -443,17 +468,28 @@ export function PosTerminalModule({
         {/* Catalog Panel */}
         <div className="lg:col-span-7 space-y-4">
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
-            <div className="relative">
-              <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={handleBarcodeEnter}
-                placeholder={t.pos.searchPlaceholder}
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-10 pr-4 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
-              />
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={handleBarcodeEnter}
+                  placeholder={t.pos.searchPlaceholder}
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-10 pr-4 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setScannerOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors shrink-0"
+                title={t.scanner.title}
+              >
+                <Camera className="h-4 w-4" />
+                <span>{t.scanner.scanBtn}</span>
+              </button>
             </div>
 
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -763,7 +799,7 @@ export function PosTerminalModule({
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
                 {t.pos.paymentMethod}
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {paymentOptions
                   .filter((opt) => canCreditSale || opt.id !== 'credit')
                   .map((opt) => {
@@ -792,6 +828,14 @@ export function PosTerminalModule({
                     </button>
                   );
                 })}
+              </div>
+              <div className="rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2 text-[11px] flex items-center justify-between gap-2">
+                <span className="font-semibold text-emerald-900 dark:text-emerald-200">
+                  Selcom Lipa Namba: <span className="font-mono font-bold">{SELCOM_LIPA_NUMBER}</span>
+                </span>
+                <span className="font-medium text-emerald-800 dark:text-emerald-300 truncate">
+                  {SELCOM_ACCOUNT_NAME}
+                </span>
               </div>
             </div>
 
@@ -973,6 +1017,13 @@ export function PosTerminalModule({
           </div>
         </div>
       )}
+
+      <BarcodeScannerModal
+        open={scannerOpen}
+        lang={lang}
+        onClose={() => setScannerOpen(false)}
+        onDetected={handleCameraScanDetected}
+      />
     </div>
   );
 }

@@ -78,6 +78,8 @@ export interface StoreSettings {
   address: string;
   phone: string;
   tin_number: string;
+  delivery_fee?: number;
+  payment_instructions?: string;
   role_permissions?: Record<StaffRole, PermissionKey[]>;
   updated_at: string;
 }
@@ -198,6 +200,7 @@ export interface SaleItem {
   quantity: number;
   returned_quantity?: number;
   unit_price: number;
+  unit_cost?: number;
   discount_amount: number;
   line_total: number;
 }
@@ -366,6 +369,8 @@ export interface StorefrontInfo {
   currency_code: CurrencyCode;
   phone: string;
   address: string;
+  delivery_fee?: number;
+  payment_instructions?: string;
   updated_at?: string;
 }
 
@@ -415,6 +420,7 @@ export interface CustomerOrderItem {
 }
 
 export type CustomerOrderFulfillmentType = 'delivery' | 'pickup';
+export type CustomerOrderPaymentMethod = 'cash' | 'mobile_money' | 'bank_transfer' | 'card';
 
 export interface CustomerOrder {
   id: string;
@@ -429,8 +435,12 @@ export interface CustomerOrder {
   delivery_place_id?: string;
   delivery_notes: string;
   items: CustomerOrderItem[];
+  subtotal_amount?: number;
+  delivery_fee?: number;
   total_amount: number;
   currency_code: CurrencyCode;
+  payment_method?: CustomerOrderPaymentMethod;
+  payment_reference?: string;
   status: CustomerOrderStatus;
   staff_note: string;
   rejection_reason: string;
@@ -533,7 +543,7 @@ export interface DataArchiveMetadata {
   id: string;
   label: string;
   notes: string;
-  reset_type: 'full' | 'partial';
+  reset_type: 'full' | 'partial' | 'backup';
   scopes: ResetScopeKey[];
   counts: Partial<Record<ArchiveCollectionName, number>>;
   total_records: number;

@@ -3,7 +3,14 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Lock,
 } from 'lucide-react';
+import {
+  DEFAULT_HOME_DELIVERY_FEE,
+  SELCOM_ACCOUNT_NAME,
+  SELCOM_LIPA_NUMBER,
+  SELCOM_PAYMENT_INSTRUCTIONS,
+} from '../constants/payment';
 import { CURRENCY_CONFIG, getDictionary } from '../i18n/translations';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -58,10 +65,24 @@ export function SettingsModule({
   const [activeTab, setActiveTab] = useState<'store' | 'security' | 'audit' | 'reset'>(
     canManageSettings ? 'store' : canChangePassword ? 'security' : 'audit'
   );
-  const [form, setForm] = useState<StoreSettings>(settings);
+  const [form, setForm] = useState<StoreSettings>({
+    ...settings,
+    delivery_fee:
+      Number(settings.delivery_fee ?? 0) > 0
+        ? Number(settings.delivery_fee)
+        : DEFAULT_HOME_DELIVERY_FEE,
+    payment_instructions: SELCOM_PAYMENT_INSTRUCTIONS,
+  });
 
   useEffect(() => {
-    setForm(settings);
+    setForm({
+      ...settings,
+      delivery_fee:
+        Number(settings.delivery_fee ?? 0) > 0
+          ? Number(settings.delivery_fee)
+          : DEFAULT_HOME_DELIVERY_FEE,
+      payment_instructions: SELCOM_PAYMENT_INSTRUCTIONS,
+    });
   }, [settings]);
 
   const [saving, setSaving] = useState(false);
@@ -79,7 +100,14 @@ export function SettingsModule({
     e.preventDefault();
     setSaving(true);
     try {
-      await onSaveSettings(form);
+      await onSaveSettings({
+        ...form,
+        delivery_fee:
+          Number(form.delivery_fee ?? 0) > 0
+            ? Number(form.delivery_fee)
+            : DEFAULT_HOME_DELIVERY_FEE,
+        payment_instructions: SELCOM_PAYMENT_INSTRUCTIONS,
+      });
       onNotify('success', t.settings.settingsSaved);
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : t.common.errorGeneric);
@@ -328,6 +356,45 @@ export function SettingsModule({
                 onChange={(e) => setForm({ ...form, receipt_footer_sw: e.target.value })}
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                {t.settings.deliveryFee} ({form.currency_code})
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={10000000}
+                step="any"
+                value={form.delivery_fee ?? DEFAULT_HOME_DELIVERY_FEE}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    delivery_fee: Math.max(0, Number(e.target.value) || 0),
+                  })
+                }
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono tabular-nums"
+              />
+              <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">
+                {t.settings.deliveryFeeHint}
+              </p>
+            </div>
+            <div>
+              <label className="flex items-center gap-1.5 text-xs font-medium mb-1">
+                <Lock className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>{t.settings.paymentInstructions}</span>
+              </label>
+              <div className="rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 px-3.5 py-2.5 text-xs space-y-1">
+                <div className="font-semibold text-emerald-900 dark:text-emerald-200">
+                  Selcom Lipa Namba: <span className="font-mono font-bold tracking-wide">{SELCOM_LIPA_NUMBER}</span>
+                </div>
+                <div className="text-emerald-800 dark:text-emerald-300">
+                  {lang === 'sw' ? 'Jina' : 'Name'}: <span className="font-semibold">{SELCOM_ACCOUNT_NAME}</span>
+                </div>
+                <p className="text-[11px] text-emerald-700/90 dark:text-emerald-300/80 pt-0.5">
+                  {t.settings.paymentLockedHint}
+                </p>
+              </div>
             </div>
           </div>
 

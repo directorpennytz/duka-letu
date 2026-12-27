@@ -30,6 +30,12 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { ALL_PERMISSIONS, resolveUserPermissions } from '../auth/permissions';
+import {
+  DEFAULT_HOME_DELIVERY_FEE,
+  SELCOM_ACCOUNT_NAME,
+  SELCOM_LIPA_NUMBER,
+  SELCOM_PAYMENT_INSTRUCTIONS,
+} from '../constants/payment';
 import { createEmptySnapshot, DatabaseSnapshot } from '../data/seedData';
 import { getDictionary } from '../i18n/translations';
 import {
@@ -54,6 +60,7 @@ import {
   CustomerOrder,
   CustomerOrderFulfillmentType,
   CustomerOrderItem,
+  CustomerOrderPaymentMethod,
   CustomerOrderStatus,
   DebtPayment,
   Expense,
@@ -467,14 +474,31 @@ export const firestoreRepository = {
           ...(stripTimestamps(sSnap.data() as Record<string, unknown>) as Partial<StoreSettings>),
           id: STORE_SETTINGS_DOC_ID,
         };
-        if (storeSettings.store_name.trim() === 'SokoLedger Flagship Mart') {
-          storeSettings = { ...storeSettings, store_name: 'DP TECHNOLOGY' };
+        const rawFee = Number(storeSettings.delivery_fee ?? 0);
+        const normalizedFee = rawFee > 0 ? rawFee : DEFAULT_HOME_DELIVERY_FEE;
+        const needsPaymentSync =
+          storeSettings.payment_instructions !== SELCOM_PAYMENT_INSTRUCTIONS ||
+          rawFee <= 0 ||
+          storeSettings.store_name.trim() === 'SokoLedger Flagship Mart';
+        const nextStoreName =
+          storeSettings.store_name.trim() === 'SokoLedger Flagship Mart'
+            ? 'DP TECHNOLOGY'
+            : storeSettings.store_name;
+        if (needsPaymentSync) {
+          storeSettings = {
+            ...storeSettings,
+            store_name: nextStoreName,
+            delivery_fee: normalizedFee,
+            payment_instructions: SELCOM_PAYMENT_INSTRUCTIONS,
+          };
           if (
             isAdminUser ||
             resolveUserPermissions(currentStaff, storeSettings).has('settings.manage')
           ) {
             updateDoc(doc(db, 'store_settings', STORE_SETTINGS_DOC_ID), {
-              store_name: 'DP TECHNOLOGY',
+              store_name: nextStoreName,
+              delivery_fee: normalizedFee,
+              payment_instructions: SELCOM_PAYMENT_INSTRUCTIONS,
               updated_at: new Date().toISOString(),
               updatedAt: serverTimestamp(),
             }).catch(() => undefined);
@@ -775,6 +799,7 @@ export const firestoreRepository = {
         quantity: line.qty,
         returned_quantity: 0,
         unit_price: line.unitPrice,
+        unit_cost: clampNum(line.item.product.buying_price, 0, 1000000000),
         discount_amount: line.itemDisc,
         line_total: line.lineTotal,
       };
@@ -1366,6 +1391,9 @@ export const firestoreRepository = {
       address: clip(settings.address, 200),
       phone: clip(settings.phone, 40),
       tin_number: clip(settings.tin_number, 60),
+      delivery_fee:
+        clampNum(settings.delivery_fee ?? 0, 0, 10000000) || DEFAULT_HOME_DELIVERY_FEE,
+      payment_instructions: SELCOM_PAYMENT_INSTRUCTIONS,
       updated_at: new Date().toISOString(),
       updatedAt: serverTimestamp(),
     };
@@ -1374,7 +1402,11 @@ export const firestoreRepository = {
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `store_settings/${STORE_SETTINGS_DOC_ID}`);
     }
-    this.syncStorefrontInfo(settings).catch(() => undefined);
+    this.syncStorefrontInfo({
+      ...settings,
+      delivery_fee: payload.delivery_fee,
+      payment_instructions: SELCOM_PAYMENT_INSTRUCTIONS,
+    }).catch(() => undefined);
     broadcastDataMutation('store_settings', actorName, 'Settings updated', 'Mipangilio imesasishwa');
   },
 
@@ -1771,6 +1803,9 @@ export const firestoreRepository = {
       currency_code: settings.currency_code || 'TZS',
       phone: clip(settings.phone || '', 40),
       address: clip(settings.address || '', 200),
+      delivery_fee:
+        clampNum(settings.delivery_fee ?? 0, 0, 10000000) || DEFAULT_HOME_DELIVERY_FEE,
+      payment_instructions: SELCOM_PAYMENT_INSTRUCTIONS,
       updated_at: new Date().toISOString(),
       updatedAt: serverTimestamp(),
     });
@@ -1780,7 +1815,15 @@ export const firestoreRepository = {
     try {
       const snap = await getDoc(doc(db, 'storefront_info', 'main'));
       if (!snap.exists()) return null;
-      return stripTimestamps(snap.data() as Record<string, unknown>) as unknown as StorefrontInfo;
+      const raw = stripTimestamps(snap.data() as Record<string, unknown>) as unknown as StorefrontInfo;
+      return {
+        ...raw,
+        delivery_fee:
+          Number(raw.delivery_fee ?? 0) > 0
+            ? Number(raw.delivery_fee)
+            : DEFAULT_HOME_DELIVERY_FEE,
+        payment_instructions: SELCOM_PAYMENT_INSTRUCTIONS,
+      };
     } catch {
       return null;
     }
@@ -2095,7 +2138,12 @@ export const firestoreRepository = {
     deliveryAddress: string,
     deliveryNotes: string,
     fulfillmentType: CustomerOrderFulfillmentType = 'delivery',
-    deliveryLocation?: { lat: number; lng: number; placeId?: string } | null
+    deliveryLocation?: { lat: number; lng: number; placeId?: string } | null,
+    paymentInfo?: {
+      paymentMethod?: CustomerOrderPaymentMethod;
+      paymentReference?: string;
+      deliveryFee?: number;
+    }
   ): Promise<CustomerOrder> {
     const id = makeSafeDocId('ord');
     const now = new Date();
@@ -2117,7 +2165,16 @@ export const firestoreRepository = {
         line_total,
       };
     });
-    const totalAmount = safeItems.reduce((sum, it) => sum + it.line_total, 0);
+    const subtotalAmount = Math.round(safeItems.reduce((sum, it) => sum + it.line_total, 0) * 100) / 100;
+    const deliveryFee =
+      fulfillmentType === 'delivery'
+        ? Math.round(
+            (clampNum(paymentInfo?.deliveryFee ?? 0, 0, 10000000) || DEFAULT_HOME_DELIVERY_FEE) * 100
+          ) / 100
+        : 0;
+    const totalAmount = Math.max(1, Math.round((subtotalAmount + deliveryFee) * 100) / 100);
+    const paymentMethod: CustomerOrderPaymentMethod = 'mobile_money';
+    const paymentReference = clip(paymentInfo?.paymentReference ?? '', 120);
 
     const hasValidCoords =
       fulfillmentType === 'delivery' &&
@@ -2151,7 +2208,11 @@ export const firestoreRepository = {
         : {}),
       delivery_notes: clip(deliveryNotes, 400),
       items: safeItems,
-      total_amount: Math.max(1, Math.round(totalAmount * 100) / 100),
+      subtotal_amount: subtotalAmount,
+      delivery_fee: deliveryFee,
+      total_amount: totalAmount,
+      payment_method: paymentMethod,
+      payment_reference: paymentReference,
       currency_code: currencyCode,
       status: 'pending',
       staff_note: '',
@@ -2319,10 +2380,19 @@ export const firestoreRepository = {
           const saleId = makeSafeDocId('sale');
           const receiptNumber = clip(orderData.order_number || `ORD-${Date.now()}`, 64);
 
+          const productCostMap = new Map<string, number>();
+          for (let i = 0; i < productIds.length; i++) {
+            const snap = productSnaps[i];
+            if (snap && snap.exists()) {
+              productCostMap.set(productIds[i], Number(snap.data()?.buying_price ?? 0));
+            }
+          }
+
           let computedSubtotal = 0;
           const preparedItems = orderItems.slice(0, 50).map((it) => {
             const qty = clampNum(it.quantity, 0.001, 100000);
             const unitPrice = clampNum(it.unit_price, 0, 1000000000);
+            const unitCost = clampNum(productCostMap.get(it.product_id) ?? 0, 0, 1000000000);
             const lineTotal = clampNum(
               Number.isFinite(Number(it.line_total)) ? Number(it.line_total) : qty * unitPrice,
               0,
@@ -2340,12 +2410,24 @@ export const firestoreRepository = {
               quantity: qty,
               returned_quantity: 0,
               unit_price: unitPrice,
+              unit_cost: unitCost,
               discount_amount: 0,
               line_total: Math.round(lineTotal * 100) / 100,
             };
           });
 
-          const totalAmount = Math.round(computedSubtotal * 100) / 100;
+          const deliveryFee =
+            orderData.fulfillment_type === 'pickup'
+              ? 0
+              : clampNum(orderData.delivery_fee ?? 0, 0, 10000000);
+          const totalAmount = Math.round((computedSubtotal + deliveryFee) * 100) / 100;
+          const salePaymentMethod = 'mobile_money';
+          const noteParts = [
+            `Oda ya Mteja: ${orderData.order_number} · ${orderData.customer_name}`,
+            `Selcom: ${SELCOM_LIPA_NUMBER} (${SELCOM_ACCOUNT_NAME})`,
+          ];
+          if (deliveryFee > 0) noteParts.push(`Delivery: ${deliveryFee}`);
+          if (orderData.payment_reference) noteParts.push(`Ref: ${orderData.payment_reference}`);
 
           tx.set(doc(db, 'sales', saleId), {
             id: saleId,
@@ -2354,16 +2436,16 @@ export const firestoreRepository = {
             staff_id: uid,
             staff_name: clip(actor.full_name, 120),
             cash_shift_id: '',
-            subtotal: totalAmount,
+            subtotal: Math.round(computedSubtotal * 100) / 100,
             discount_amount: 0,
             tax_amount: 0,
             total_amount: totalAmount,
             amount_paid: totalAmount,
             balance_due: 0,
             refunded_amount: 0,
-            payment_method: 'cash',
+            payment_method: salePaymentMethod,
             payment_status: 'paid',
-            notes: clip(`Oda ya Mteja: ${orderData.order_number} · ${orderData.customer_name}`, 300),
+            notes: clip(noteParts.join(' · '), 300),
             created_at: nowIso,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -2484,6 +2566,20 @@ export const firestoreRepository = {
       await updateDoc(doc(db, 'customer_orders', orderId), {
         status: 'completed',
         received_at: nowIso,
+        updated_at: nowIso,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `customer_orders/${orderId}`);
+    }
+  },
+
+  async cancelCustomerOrder(orderId: string, reason = 'Cancelled by customer'): Promise<void> {
+    const nowIso = new Date().toISOString();
+    try {
+      await updateDoc(doc(db, 'customer_orders', orderId), {
+        status: 'rejected',
+        rejection_reason: clip(reason || 'Cancelled by customer', 400),
         updated_at: nowIso,
         updatedAt: serverTimestamp(),
       });
@@ -2900,7 +2996,7 @@ export const firestoreRepository = {
   async resetSystemDataWithArchive(params: {
     actor: StaffUser;
     scopes: ResetScopeKey[];
-    resetType: 'full' | 'partial';
+    resetType: 'full' | 'partial' | 'backup';
     label: string;
     notes: string;
     onProgress?: (step: string) => void;
@@ -3036,9 +3132,14 @@ export const firestoreRepository = {
     params.onProgress?.('archiving');
     const archiveId = makeSafeDocId('arch');
     const nowIso = new Date().toISOString();
+    const defaultPrefix =
+      params.resetType === 'backup'
+        ? 'Manual Backup'
+        : params.resetType === 'full'
+          ? 'Full Reset'
+          : 'Partial Reset';
     const safeLabel =
-      clip(params.label, 120) ||
-      `${params.resetType === 'full' ? 'Full Reset' : 'Partial Reset'} ${nowIso.slice(0, 10)}`;
+      clip(params.label, 120) || `${defaultPrefix} ${nowIso.slice(0, 10)}`;
     const safeNotes = clip(params.notes, 300);
 
     const chunkWrites: Array<{
@@ -3098,42 +3199,94 @@ export const firestoreRepository = {
       handleFirestoreError(error, OperationType.WRITE, `data_archives/${archiveId}`);
     }
 
-    // 2. Archive committed cleanly — now batch-delete selected live records
-    params.onProgress?.('clearing');
-    try {
-      const BATCH_LIMIT = 350;
-      for (let i = 0; i < deleteTargets.length; i += BATCH_LIMIT) {
-        const slice = deleteTargets.slice(i, i + BATCH_LIMIT);
-        const batch = writeBatch(db);
-        for (const t of slice) {
-          batch.delete(doc(db, t.path, t.id));
+    // 2. Archive committed cleanly — batch-delete live records unless backup-only snapshot
+    if (params.resetType !== 'backup') {
+      params.onProgress?.('clearing');
+      try {
+        const BATCH_LIMIT = 350;
+        for (let i = 0; i < deleteTargets.length; i += BATCH_LIMIT) {
+          const slice = deleteTargets.slice(i, i + BATCH_LIMIT);
+          const batch = writeBatch(db);
+          for (const t of slice) {
+            batch.delete(doc(db, t.path, t.id));
+          }
+          await batch.commit();
         }
-        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, 'system_reset');
       }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, 'system_reset');
     }
 
     // 3. Always leave a fresh audit log referencing the preserved archive
     await this.logAuditEvent({
       staff_id: uid,
       staff_name: clip(params.actor.full_name, 120) || 'Admin',
-      action: 'SYSTEM_DATA_RESET',
+      action: params.resetType === 'backup' ? 'SYSTEM_BACKUP_CREATED' : 'SYSTEM_DATA_RESET',
       entity_type: 'data_archives',
       entity_id: archiveId,
-      details: `${safeLabel} (${uniqueScopes.join(', ')}) — ${totalRecords} records archived & cleared`,
+      details:
+        params.resetType === 'backup'
+          ? `${safeLabel} (${uniqueScopes.join(', ')}) — ${totalRecords} records backed up`
+          : `${safeLabel} (${uniqueScopes.join(', ')}) — ${totalRecords} records archived & cleared`,
     }).catch(() => undefined);
 
     broadcastDataMutation(
-      'system_reset',
+      params.resetType === 'backup' ? 'system_backup' : 'system_reset',
       params.actor.full_name,
-      `System data reset & archived (${totalRecords} records)`,
-      `Taarifa zimehifadhiwa na kurisetwa (rekodi ${totalRecords})`
+      params.resetType === 'backup'
+        ? `Manual backup created (${totalRecords} records)`
+        : `System data reset & archived (${totalRecords} records)`,
+      params.resetType === 'backup'
+        ? `Nakala ya akiba imehifadhiwa (rekodi ${totalRecords})`
+        : `Taarifa zimehifadhiwa na kurisetwa (rekodi ${totalRecords})`
     );
 
     const { createdAt: _omit, ...plainMeta } = metaPayload;
     void _omit;
     return plainMeta;
+  },
+
+  async backupDataArchiveOnly(params: {
+    actor: StaffUser;
+    scopes: ResetScopeKey[];
+    label: string;
+    notes: string;
+    onProgress?: (step: string) => void;
+  }): Promise<DataArchiveMetadata> {
+    return this.resetSystemDataWithArchive({
+      ...params,
+      resetType: 'backup',
+    });
+  },
+
+  async deleteDataArchive(archiveId: string, actor: StaffUser): Promise<void> {
+    const uid = auth.currentUser?.uid;
+    if (!uid) throw new Error('Authentication required.');
+    try {
+      for (;;) {
+        const chunkSnap = await getDocs(
+          query(collection(db, 'data_archives', archiveId, 'chunks'), limit(300))
+        );
+        if (chunkSnap.empty) break;
+        const batch = writeBatch(db);
+        for (const chunkDoc of chunkSnap.docs) {
+          batch.delete(chunkDoc.ref);
+        }
+        await batch.commit();
+        if (chunkSnap.size < 300) break;
+      }
+      await deleteDoc(doc(db, 'data_archives', archiveId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `data_archives/${archiveId}`);
+    }
+    await this.logAuditEvent({
+      staff_id: uid,
+      staff_name: clip(actor.full_name, 120) || 'Admin',
+      action: 'SYSTEM_ARCHIVE_DELETED',
+      entity_type: 'data_archives',
+      entity_id: archiveId,
+      details: `Deleted archive ${archiveId}`,
+    }).catch(() => undefined);
   },
 
   async restoreDataArchive(params: {

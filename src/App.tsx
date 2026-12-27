@@ -18,6 +18,8 @@ import {
   User,
   UserCog,
   Users,
+  Volume2,
+  VolumeX,
   Wallet,
   X,
 } from 'lucide-react';
@@ -39,6 +41,7 @@ import { MembersSmsModule } from './components/MembersSmsModule';
 import { OrdersModule } from './components/OrdersModule';
 import { PosTerminalModule } from './components/PosTerminalModule';
 import { ProfileModule, ProfileUpdateInput } from './components/ProfileModule';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallBanner';
 import { SalesHistoryModule } from './components/SalesHistoryModule';
 import { SettingsModule } from './components/SettingsModule';
 import { StaffVerifiedBadge } from './components/StaffVerifiedBadge';
@@ -88,6 +91,12 @@ import {
   ToastMessage,
 } from './types/database';
 import { getSafeAvatarUrl } from './utils/security';
+import {
+  isSoundMuted,
+  playNewMessageChime,
+  playNewOrderChime,
+  setSoundMuted,
+} from './utils/soundAlerts';
 
 const UI_PREFS_KEY = 'sokopay_pos_ui_prefs_v1';
 
@@ -158,6 +167,9 @@ export default function App() {
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [soundMuted, setSoundMutedState] = useState<boolean>(() => isSoundMuted());
+  const smsInitializedRef = useRef<boolean>(false);
+  const prevSmsUnreadRef = useRef<number>(0);
   const t = getDictionary(lang);
   const currentTabId = getTabSessionId();
 
@@ -189,6 +201,21 @@ export default function App() {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
+    }
+    document.documentElement.lang = lang;
+    const appTitle =
+      lang === 'sw'
+        ? 'DP TECHNOLOGY — Duka Kiganjani Mwako'
+        : 'DP TECHNOLOGY — Shop in Your Hands';
+    document.title = appTitle;
+    const ogTitle = document.querySelector('meta[property="og:title"]');
+    if (ogTitle) ogTitle.setAttribute('content', appTitle);
+    const manifestLink = document.querySelector('link[rel="manifest"]');
+    if (manifestLink) {
+      manifestLink.setAttribute(
+        'href',
+        lang === 'sw' ? '/manifest-sw.webmanifest' : '/manifest-en.webmanifest'
+      );
     }
     try {
       localStorage.setItem(UI_PREFS_KEY, JSON.stringify({ lang, theme }));
@@ -857,6 +884,7 @@ export default function App() {
               }
               if (order.status === 'pending') {
                 const dict = getDictionary(langRef.current);
+                playNewOrderChime();
                 notify(
                   'info',
                   dict.orders.newOrderToast
@@ -934,6 +962,33 @@ export default function App() {
     }
     return total;
   }, [memberSmsThreads, currentStaff?.id]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !currentStaff?.id) {
+      smsInitializedRef.current = false;
+      prevSmsUnreadRef.current = 0;
+      return;
+    }
+    if (!smsInitializedRef.current) {
+      if (memberSmsThreads.length > 0) {
+        smsInitializedRef.current = true;
+        prevSmsUnreadRef.current = membersSmsUnread;
+      }
+      return;
+    }
+    if (membersSmsUnread > prevSmsUnreadRef.current) {
+      playNewMessageChime();
+    }
+    prevSmsUnreadRef.current = membersSmsUnread;
+  }, [isAuthenticated, currentStaff?.id, memberSmsThreads.length, membersSmsUnread]);
+
+  const toggleSoundMute = useCallback(() => {
+    setSoundMutedState((prev) => {
+      const next = !prev;
+      setSoundMuted(next);
+      return next;
+    });
+  }, []);
 
   const allNavItems: { id: AppModule; label: string; icon: typeof LayoutDashboard }[] = useMemo(
     () => [
@@ -1264,6 +1319,20 @@ export default function App() {
       }
       await posRepository.saveSettings(nextSettings, actor, lang);
     });
+    setStorefront((prev) => ({
+      id: prev?.id || 'main',
+      store_name: nextSettings.store_name || prev?.store_name || 'DP TECHNOLOGY',
+      store_tagline: nextSettings.store_tagline || prev?.store_tagline || '',
+      currency_code: nextSettings.currency_code || prev?.currency_code || 'TZS',
+      phone: nextSettings.phone || prev?.phone || '',
+      address: nextSettings.address || prev?.address || '',
+      delivery_fee:
+        Number(nextSettings.delivery_fee ?? 0) > 0
+          ? Number(nextSettings.delivery_fee)
+          : 10000,
+      payment_instructions: 'Selcom Lipa Namba: 70105879 · Jina: Penius Nkungu',
+      updated_at: new Date().toISOString(),
+    }));
     await loadData(false);
   };
 
@@ -1522,12 +1591,19 @@ export default function App() {
       >
         <div>
           <div className="h-16 px-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <div className="min-w-0">
-              <div className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 truncate">
-                {snapshot.store_settings.store_name}
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {t.brandSubtitle}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/logo.png"
+                alt={snapshot.store_settings.store_name}
+                className="h-8 w-8 rounded-lg object-cover shrink-0 shadow-xs"
+              />
+              <div className="min-w-0">
+                <div className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 truncate">
+                  {snapshot.store_settings.store_name}
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {t.brandSubtitle}
+                </div>
               </div>
             </div>
             <button
@@ -1810,6 +1886,24 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            <OfflineIndicator lang={lang} />
+            <PWAInstallButton lang={lang} compact />
+
+            {/* Sound Alerts Mute / Unmute Toggle */}
+            <button
+              type="button"
+              onClick={toggleSoundMute}
+              className={`rounded-lg border p-2 transition-colors ${
+                soundMuted
+                  ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
+              }`}
+              title={soundMuted ? t.header.unmuteAlerts : t.header.muteAlerts}
+              aria-label={soundMuted ? t.header.unmuteAlerts : t.header.muteAlerts}
+            >
+              {soundMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
 
             {/* Instant EN / SW Language Switcher */}
             <div

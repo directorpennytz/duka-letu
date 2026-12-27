@@ -16,6 +16,36 @@ console.error = (...args: unknown[]) => {
   }
 };
 
+// Ensure installed/cached PWAs pick up new builds immediately instead of serving stale UI
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      const key = 'dp_sw_reloaded_at';
+      const last = Number(sessionStorage.getItem(key) || '0');
+      const now = Date.now();
+      if (now - last < 5000) return;
+      sessionStorage.setItem(key, String(now));
+    } catch {
+      // ignore storage access issues
+    }
+    window.location.reload();
+  });
+
+  window.addEventListener('load', () => {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => {
+        regs.forEach((reg) => {
+          reg.update().catch(() => undefined);
+        });
+      })
+      .catch(() => undefined);
+  });
+}
+
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <App />

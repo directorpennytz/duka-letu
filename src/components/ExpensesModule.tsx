@@ -151,7 +151,7 @@ export function ExpensesModule({
     customExpenseName: '',
     description: '',
     amount: 0,
-    payment_method: 'cash' as Expense['payment_method'],
+    payment_method: 'mobile_money' as Expense['payment_method'],
     recipient_phone: '',
   });
 
@@ -266,7 +266,7 @@ export function ExpensesModule({
         customExpenseName: '',
         description: '',
         amount: 0,
-        payment_method: 'cash',
+        payment_method: 'mobile_money',
         recipient_phone: '',
       });
       setModalOpen(false);
@@ -578,11 +578,11 @@ export function ExpensesModule({
                     }
                     className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm"
                   >
-                    <option value="cash">{t.paymentMethods.cash}</option>
                     <option value="mobile_money">{t.paymentMethods.mobile_money}</option>
-                    <option value="card">{t.paymentMethods.card}</option>
-                    <option value="bank_transfer">{t.paymentMethods.bank_transfer}</option>
                   </select>
+                  <p className="mt-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                    Selcom Lipa Namba: 70105879 · Penius Nkungu
+                  </p>
                 </div>
               </div>
 

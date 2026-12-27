@@ -5,11 +5,15 @@ import {
   CheckSquare,
   Download,
   Eye,
+  FileSpreadsheet,
   Loader2,
   RefreshCw,
   RotateCcw,
+  Save,
+  Search,
   ShieldCheck,
   Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import { getDictionary } from '../i18n/translations';
@@ -23,7 +27,7 @@ import {
   ResetScopeKey,
   StaffUser,
 } from '../types/database';
-import { ALL_RESET_SCOPES, downloadJsonFile } from '../utils/resetScopes';
+import { ALL_RESET_SCOPES, downloadArchiveCsv, downloadJsonFile } from '../utils/resetScopes';
 
 interface DataResetArchivePanelProps {
   lang: Language;
@@ -61,9 +65,15 @@ export function DataResetArchivePanel({
   const [inspectArchive, setInspectArchive] = useState<DataArchiveFull | null>(null);
   const [loadingArchiveId, setLoadingArchiveId] = useState<string | null>(null);
 
+  const [archiveSearch, setArchiveSearch] = useState('');
+  const [backingUp, setBackingUp] = useState(false);
+
   const [restoreTarget, setRestoreTarget] = useState<DataArchiveMetadata | null>(null);
   const [restoreScopes, setRestoreScopes] = useState<ResetScopeKey[]>([]);
   const [restoring, setRestoring] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<DataArchiveMetadata | null>(null);
+  const [deletingArchive, setDeletingArchive] = useState(false);
 
   const availableScopes = useMemo(
     () =>
@@ -79,6 +89,25 @@ export function DataResetArchivePanel({
     () => activeScopes.reduce((sum, key) => sum + (counts[key] || 0), 0),
     [activeScopes, counts]
   );
+
+  const filteredArchives = useMemo(() => {
+    const q = archiveSearch.trim().toLowerCase();
+    if (!q) return archives;
+    return archives.filter((arch) => {
+      const typeWord =
+        arch.reset_type === 'backup'
+          ? r.typeBackup
+          : arch.reset_type === 'full'
+            ? r.typeFull
+            : r.typePartial;
+      return (
+        arch.label.toLowerCase().includes(q) ||
+        arch.created_by_name.toLowerCase().includes(q) ||
+        (arch.notes || '').toLowerCase().includes(q) ||
+        typeWord.toLowerCase().includes(q)
+      );
+    });
+  }, [archives, archiveSearch, r.typeBackup, r.typeFull, r.typePartial]);
 
   const fetchArchives = useCallback(async () => {
     if (!isSuperAdmin) return;
@@ -211,6 +240,74 @@ export function DataResetArchivePanel({
       onNotify('error', err instanceof Error ? err.message : t.common.errorGeneric);
     } finally {
       setLoadingArchiveId(null);
+    }
+  };
+
+  const handleDownloadCsv = async (arch: DataArchiveMetadata) => {
+    setLoadingArchiveId(arch.id);
+    try {
+      const full = isFirebaseConfigured
+        ? await firestoreRepository.loadDataArchive(arch.id)
+        : await posRepository.loadDataArchive(arch.id, lang);
+      downloadArchiveCsv(full);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : t.common.errorGeneric);
+    } finally {
+      setLoadingArchiveId(null);
+    }
+  };
+
+  const handleBackupOnly = async () => {
+    if (activeScopes.length === 0) {
+      onNotify('error', r.noScopeSelected);
+      return;
+    }
+    setBackingUp(true);
+    try {
+      if (isFirebaseConfigured) {
+        await firestoreRepository.backupDataArchiveOnly({
+          actor: currentStaff,
+          scopes: activeScopes,
+          label,
+          notes,
+        });
+      } else {
+        await posRepository.backupDataArchiveOnly(
+          {
+            scopes: activeScopes,
+            label,
+            notes,
+          },
+          lang
+        );
+      }
+      setLabel('');
+      setNotes('');
+      onNotify('success', r.backupSuccess);
+      await fetchArchives();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : t.common.errorGeneric);
+    } finally {
+      setBackingUp(false);
+    }
+  };
+
+  const handleConfirmDeleteArchive = async () => {
+    if (!deleteTarget) return;
+    setDeletingArchive(true);
+    try {
+      if (isFirebaseConfigured) {
+        await firestoreRepository.deleteDataArchive(deleteTarget.id, currentStaff);
+      } else {
+        await posRepository.deleteDataArchive(deleteTarget.id, lang);
+      }
+      setDeleteTarget(null);
+      onNotify('success', r.deleteArchiveSuccess);
+      await fetchArchives();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : t.common.errorGeneric);
+    } finally {
+      setDeletingArchive(false);
     }
   };
 
@@ -398,10 +495,24 @@ export function DataResetArchivePanel({
           </div>
         </div>
 
-        <div className="flex justify-end pt-2">
+        <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
           <button
             type="button"
-            disabled={activeScopes.length === 0 || processing}
+            disabled={activeScopes.length === 0 || backingUp || processing}
+            onClick={handleBackupOnly}
+            className="inline-flex items-center gap-2 rounded-lg border border-emerald-600 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/30 px-4 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 disabled:opacity-50 transition-colors"
+          >
+            {backingUp ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Save className="h-4 w-4" />
+            )}
+            <span>{r.backupBtn}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={activeScopes.length === 0 || processing || backingUp}
             onClick={handleOpenConfirm}
             className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 transition-colors"
           >
@@ -413,7 +524,7 @@ export function DataResetArchivePanel({
 
       {/* Saved Archives History */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-6 py-4 border-b border-slate-200 dark:border-slate-800">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               {r.archivesTitle}
@@ -422,15 +533,27 @@ export function DataResetArchivePanel({
               {r.archivesSubtitle}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={fetchArchives}
-            disabled={loadingArchives}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loadingArchives ? 'animate-spin' : ''}`} />
-            <span>{r.refreshBtn}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={archiveSearch}
+                onChange={(e) => setArchiveSearch(e.target.value)}
+                placeholder={r.searchArchivesPlaceholder}
+                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-8 pr-3 py-1.5 text-xs w-52 sm:w-64 focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={fetchArchives}
+              disabled={loadingArchives}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingArchives ? 'animate-spin' : ''}`} />
+              <span>{r.refreshBtn}</span>
+            </button>
+          </div>
         </div>
 
         {loadingArchives && archives.length === 0 ? (
@@ -456,8 +579,14 @@ export function DataResetArchivePanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                {archives.map((arch) => {
+                {filteredArchives.map((arch) => {
                   const busy = loadingArchiveId === arch.id;
+                  const typeLabel =
+                    arch.reset_type === 'backup'
+                      ? r.typeBackup
+                      : arch.reset_type === 'full'
+                        ? r.typeFull
+                        : r.typePartial;
                   return (
                     <tr key={arch.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                       <td className="py-3 px-4 font-mono text-slate-500 whitespace-nowrap">
@@ -476,8 +605,18 @@ export function DataResetArchivePanel({
                           {arch.scopes.map((s) => r.scopes[s]?.label || s).join(' · ')}
                         </div>
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap font-medium text-slate-700 dark:text-slate-300">
-                        {arch.reset_type === 'full' ? r.typeFull : r.typePartial}
+                      <td className="py-3 px-4 whitespace-nowrap font-medium">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${
+                            arch.reset_type === 'backup'
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                              : arch.reset_type === 'full'
+                                ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+                                : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                          }`}
+                        >
+                          {typeLabel}
+                        </span>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap text-slate-700 dark:text-slate-300">
                         {arch.created_by_name}
@@ -508,11 +647,29 @@ export function DataResetArchivePanel({
                           <button
                             type="button"
                             disabled={busy || arch.total_records === 0}
+                            onClick={() => handleDownloadCsv(arch)}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                          >
+                            <FileSpreadsheet className="h-3.5 w-3.5" />
+                            <span>{r.downloadCsvBtn}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || arch.total_records === 0}
                             onClick={() => handleOpenRestore(arch)}
                             className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1.5 font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
                             <span>{r.restoreBtn}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setDeleteTarget(arch)}
+                            className="inline-flex items-center gap-1 rounded-md border border-red-200 dark:border-red-900/70 px-2 py-1.5 font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50"
+                            title={r.deleteArchiveBtn}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </td>
@@ -782,6 +939,62 @@ export function DataResetArchivePanel({
               >
                 {restoring && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>{r.restoreConfirmBtn}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Archive Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                    {r.deleteArchiveTitle}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    {r.deleteArchiveDesc}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={deletingArchive}
+                onClick={() => setDeleteTarget(null)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                aria-label={t.common.close}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
+              {deleteTarget.label} ({deleteTarget.total_records} {r.recordsUnit})
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingArchive}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-lg border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                {t.common.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={deletingArchive}
+                onClick={handleConfirmDeleteArchive}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {deletingArchive && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{r.deleteArchiveConfirm}</span>
               </button>
             </div>
           </div>

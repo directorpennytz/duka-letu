@@ -1006,7 +1006,7 @@ export function generatePdfReport(options: PdfGenerationOptions): { fileName: st
         if (!fSaleIds.has(item.sale_id)) continue;
         const prod = productMap.get(item.product_id);
         const netQty = Math.max(0, Number(item.quantity || 0) - Number(item.returned_quantity || 0));
-        cogs += netQty * Number(prod?.buying_price || 0);
+        cogs += netQty * Number(item.unit_cost ?? prod?.buying_price ?? 0);
       }
     }
     const grossProfit = canViewCost ? netRevenue - cogs : netRevenue;

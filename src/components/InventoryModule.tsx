@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   Download,
   Edit2,
   FolderPlus,
@@ -16,6 +17,8 @@ import { formatMoney, getDictionary } from '../i18n/translations';
 import { Category, Language, Product, StoreSettings, Supplier } from '../types/database';
 import { getSafeProductImageUrl, processProductImageFile } from '../utils/productImage';
 import { downloadSafeCsv } from '../utils/security';
+import { playScanBeep } from '../utils/soundAlerts';
+import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { StockStatusIndicator } from './StockStatusIndicator';
 
 interface InventoryModuleProps {
@@ -117,6 +120,7 @@ export function InventoryModule({
   const [processingImage, setProcessingImage] = useState(false);
   const [isDraggingImage, setIsDraggingImage] = useState(false);
   const [savedCustomUnits, setSavedCustomUnits] = useState<string[]>(() => loadSavedCustomUnits());
+  const [scannerTarget, setScannerTarget] = useState<'search' | 'barcode' | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   const [prodForm, setProdForm] = useState({
@@ -666,15 +670,26 @@ export function InventoryModule({
       {activeTab === 'products' && (
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
-              <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t.inventory.searchPlaceholder}
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 pl-10 pr-4 py-2 text-sm text-slate-900 dark:text-slate-100"
-              />
+            <div className="flex flex-1 items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t.inventory.searchPlaceholder}
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 pl-10 pr-4 py-2 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setScannerTarget('search')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors shrink-0"
+                title={t.scanner.title}
+              >
+                <Camera className="h-4 w-4" />
+                <span>{t.scanner.scanBtn}</span>
+              </button>
             </div>
             <select
               value={stockFilter}
@@ -1066,13 +1081,24 @@ export function InventoryModule({
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
                     {t.inventory.barcode}
                   </label>
-                  <input
-                    type="text"
-                    maxLength={64}
-                    value={prodForm.barcode}
-                    onChange={(e) => setProdForm({ ...prodForm, barcode: e.target.value })}
-                    className={`${INPUT_CLASS} font-mono`}
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      maxLength={64}
+                      value={prodForm.barcode}
+                      onChange={(e) => setProdForm({ ...prodForm, barcode: e.target.value })}
+                      className={`${INPUT_CLASS} font-mono flex-1`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setScannerTarget('barcode')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors shrink-0"
+                      title={t.scanner.title}
+                    >
+                      <Camera className="h-4 w-4" />
+                      <span>{t.scanner.scanBtn}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Category Select with Inline Custom Add */}
@@ -1525,6 +1551,20 @@ export function InventoryModule({
           </div>
         </div>
       )}
+
+      <BarcodeScannerModal
+        open={scannerTarget !== null}
+        lang={lang}
+        onClose={() => setScannerTarget(null)}
+        onDetected={(code) => {
+          playScanBeep();
+          if (scannerTarget === 'barcode') {
+            setProdForm((prev) => ({ ...prev, barcode: code.slice(0, 64) }));
+          } else {
+            setQuery(code);
+          }
+        }}
+      />
     </div>
   );
 }

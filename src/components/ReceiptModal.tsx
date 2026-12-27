@@ -1,4 +1,5 @@
 import { Download, Printer, X } from 'lucide-react';
+import { SELCOM_ACCOUNT_NAME, SELCOM_LIPA_NUMBER, SELCOM_PAYMENT_LABEL } from '../constants/payment';
 import { formatMoney, getDictionary } from '../i18n/translations';
 import { Customer, Language, Sale, SaleItem, StaffUser, StoreSettings } from '../types/database';
 import { sanitizeFilename } from '../utils/security';
@@ -55,6 +56,7 @@ export function ReceiptModal({
       `${t.pos.tax} (${settings.tax_rate}%): ${formatMoney(sale.tax_amount, currency)}`,
       `${t.pos.total}: ${formatMoney(sale.total_amount, currency)}`,
       `${t.pos.paymentMethod}: ${t.paymentMethods[sale.payment_method]}`,
+      `Selcom Lipa Namba: ${SELCOM_LIPA_NUMBER} (${SELCOM_ACCOUNT_NAME})`,
       `${t.pos.paidLabel}: ${formatMoney(sale.amount_paid, currency)}`,
       ...(sale.balance_due > 0 ? [`${t.pos.balanceLabel}: ${formatMoney(sale.balance_due, currency)}`] : []),
       line,
@@ -182,9 +184,12 @@ export function ReceiptModal({
             </div>
 
             <div className="py-2.5 space-y-1 text-[11px]">
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-2">
                 <span className="text-slate-500">{t.pos.paymentMethod}</span>
-                <span className="font-medium">{t.paymentMethods[sale.payment_method]}</span>
+                <span className="font-medium text-right">{SELCOM_PAYMENT_LABEL}</span>
+              </div>
+              <div className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[10px] text-slate-700 text-center">
+                <strong>Selcom Lipa Namba:</strong> {SELCOM_LIPA_NUMBER} · {SELCOM_ACCOUNT_NAME}
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">{t.pos.paidLabel}</span>

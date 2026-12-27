@@ -70,6 +70,8 @@ interface StoreSettings {
   address: string;
   phone: string;
   tin_number: string;
+  delivery_fee?: number;
+  payment_instructions?: string;
   role_permissions: Record<StaffRole, PermissionKey[]>;
   updated_at: string;
 }
@@ -141,6 +143,7 @@ interface ServerStore {
     quantity: number;
     returned_quantity: number;
     unit_price: number;
+    unit_cost?: number;
     discount_amount: number;
     line_total: number;
   }>;
@@ -241,7 +244,7 @@ interface ServerStore {
     id: string;
     label: string;
     notes: string;
-    reset_type: 'full' | 'partial';
+    reset_type: 'full' | 'partial' | 'backup';
     scopes: string[];
     counts: Record<string, number>;
     total_records: number;
@@ -480,6 +483,8 @@ function createInitialServerStore(): ServerStore {
       address: 'Samora Avenue, Plot 42, Dar es Salaam',
       phone: '+255 714 550 820',
       tin_number: 'TIN-104-882-910',
+      delivery_fee: 10000,
+      payment_instructions: 'Selcom Lipa Namba: 70105879 · Jina: Penius Nkungu',
       role_permissions: {
         admin: [...DEFAULT_ROLE_PERMISSIONS.admin],
         accountant: [...DEFAULT_ROLE_PERMISSIONS.accountant],
@@ -920,7 +925,7 @@ function createServerApp() {
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(), payment=(), usb=()');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(), payment=(), usb=()');
     res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader(
@@ -1411,6 +1416,7 @@ function createServerApp() {
         quantity: line.quantity,
         returned_quantity: 0,
         unit_price: line.product.selling_price,
+        unit_cost: line.product.buying_price,
         discount_amount: line.discountAmount,
         line_total: line.lineTotal,
       };
@@ -1990,6 +1996,8 @@ function createServerApp() {
       address: cleanStr(req.body?.address, 200),
       phone: cleanStr(req.body?.phone, 40),
       tin_number: cleanStr(req.body?.tin_number, 64),
+      delivery_fee: cleanNum(req.body?.delivery_fee, 0, 10000000) || 10000,
+      payment_instructions: 'Selcom Lipa Namba: 70105879 · Jina: Penius Nkungu',
       updated_at: new Date().toISOString(),
     };
     pushAudit(user.id, user.full_name, 'UPDATE_SETTINGS', 'store_settings', store.store_settings.id, `Updated ${currency}, VAT ${store.store_settings.tax_rate}%`);
@@ -2270,7 +2278,11 @@ function createServerApp() {
       res.status(403).json({ error: 'FORBIDDEN' });
       return;
     }
-    if (req.body?.confirmation !== 'RESET') {
+    const rawResetType = req.body?.resetType;
+    const resetType: 'full' | 'partial' | 'backup' =
+      rawResetType === 'backup' ? 'backup' : rawResetType === 'full' ? 'full' : 'partial';
+
+    if (resetType !== 'backup' && req.body?.confirmation !== 'RESET') {
       res.status(400).json({ error: 'CONFIRMATION_REQUIRED' });
       return;
     }
@@ -2284,8 +2296,9 @@ function createServerApp() {
     }
 
     const nowIso = new Date().toISOString();
-    const resetType: 'full' | 'partial' = req.body?.resetType === 'full' ? 'full' : 'partial';
-    const label = cleanStr(req.body?.label, 120) || `${resetType === 'full' ? 'Full Reset' : 'Partial Reset'} ${nowIso.slice(0, 10)}`;
+    const defaultPrefix =
+      resetType === 'backup' ? 'Manual Backup' : resetType === 'full' ? 'Full Reset' : 'Partial Reset';
+    const label = cleanStr(req.body?.label, 120) || `${defaultPrefix} ${nowIso.slice(0, 10)}`;
     const notes = cleanStr(req.body?.notes, 300);
 
     const archivedData: Record<string, Record<string, unknown>[]> = {};
@@ -2321,16 +2334,27 @@ function createServerApp() {
     if (!store.data_archives) store.data_archives = [];
     store.data_archives.unshift(archiveEntry);
 
-    for (const scope of validScopes) {
-      const cols = SERVER_RESET_MAP[scope] || [];
-      for (const col of cols) {
-        if (Array.isArray(mutableStore[col])) {
-          mutableStore[col] = [];
+    if (resetType !== 'backup') {
+      for (const scope of validScopes) {
+        const cols = SERVER_RESET_MAP[scope] || [];
+        for (const col of cols) {
+          if (Array.isArray(mutableStore[col])) {
+            mutableStore[col] = [];
+          }
         }
       }
     }
 
-    pushAudit(actor.id, actor.full_name, 'SYSTEM_DATA_RESET', 'data_archives', archiveEntry.id, `${label} (${validScopes.join(', ')}) — ${totalRecords} records archived & cleared`);
+    pushAudit(
+      actor.id,
+      actor.full_name,
+      resetType === 'backup' ? 'SYSTEM_BACKUP_CREATED' : 'SYSTEM_DATA_RESET',
+      'data_archives',
+      archiveEntry.id,
+      resetType === 'backup'
+        ? `${label} (${validScopes.join(', ')}) — ${totalRecords} records backed up`
+        : `${label} (${validScopes.join(', ')}) — ${totalRecords} records archived & cleared`
+    );
     bumpVersion();
     saveStore(store);
 
@@ -2388,6 +2412,29 @@ function createServerApp() {
     res.json({ restoredCount });
   });
 
+  app.delete('/api/admin/archives/:id', requireAuth, (req: AuthedRequest, res) => {
+    const actor = req.authUser!;
+    if (actor.role !== 'admin') {
+      res.status(403).json({ error: 'FORBIDDEN' });
+      return;
+    }
+    if (!isValidParamId(req.params.id)) {
+      res.status(400).json({ error: 'INVALID_ID' });
+      return;
+    }
+    const existing = store.data_archives || [];
+    const target = existing.find((a) => a.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'NOT_FOUND' });
+      return;
+    }
+    store.data_archives = existing.filter((a) => a.id !== req.params.id);
+    pushAudit(actor.id, actor.full_name, 'SYSTEM_ARCHIVE_DELETED', 'data_archives', target.id, `Deleted archive "${target.label}"`);
+    bumpVersion();
+    saveStore(store);
+    res.json({ ok: true });
+  });
+
   // Safe API 404 & global error handler (never leaks stack traces)
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'NOT_FOUND' });
@@ -2418,14 +2465,47 @@ async function start(): Promise<void> {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(distDir, { dotfiles: 'deny', index: false }));
+    const noCachePaths = new Set(['/', '/index.html', '/sw.js', '/registerSW.js']);
+    app.use((req, res, next) => {
+      const p = req.path;
+      if (noCachePaths.has(p) || p.endsWith('.webmanifest')) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+      }
+      next();
+    });
+    app.use(
+      express.static(distDir, {
+        dotfiles: 'deny',
+        index: false,
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'registerSW.js' ||
+            base.endsWith('.webmanifest')
+          ) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
   app.listen(port, '0.0.0.0', () => {
-    process.stdout.write(`SokoLedger server running on http://0.0.0.0:${port}\n`);
+    process.stdout.write(`DP TECHNOLOGY — Duka Kiganjani Mwako server running on http://0.0.0.0:${port}\n`);
   });
 }
 

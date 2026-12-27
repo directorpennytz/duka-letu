@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "DP TECHNOLOGY — Shop in Your Hands",
+  "short_name": "DP TECH",
+  "lang": "en",
+  "description": "Shop in Your Hands — Bilingual Point of Sale, Inventory, Customer Orders, and Accounting Cloud.",
+  "theme_color": "#059669",
+  "background_color": "#05966b",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "scope": "/",
+  "start_url": "/",
+  "icons": [
+    {
+      "src": "/logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/logo-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

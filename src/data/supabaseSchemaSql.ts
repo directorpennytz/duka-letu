@@ -1,4 +1,4 @@
-export const SUPABASE_SCHEMA_SQL = `-- SokoLedger POS — Hardened PostgreSQL Schema, RLS Policies & Triggers
+export const SUPABASE_SCHEMA_SQL = `-- DP TECHNOLOGY — Duka Kiganjani Mwako — Hardened PostgreSQL Schema, RLS Policies & Triggers
 -- Run this in your Supabase SQL Editor
 -- Security note: Passwords are managed exclusively by Supabase Auth (auth.users).
 -- Never store plaintext passwords in public tables.

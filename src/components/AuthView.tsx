@@ -5,7 +5,6 @@ import {
   Check,
   Eye,
   EyeOff,
-  Lock,
   Moon,
   ShieldCheck,
   Sun,
@@ -14,6 +13,7 @@ import { getDictionary } from '../i18n/translations';
 import { getRememberedEmail, setRememberedEmail } from '../services/realtimeSync';
 import { Language, ThemeMode } from '../types/database';
 import { checkPasswordStrength } from '../utils/security';
+import { TetheredLoginButton } from './TetheredLoginButton';
 
 interface AuthViewProps {
   lang: Language;
@@ -193,14 +193,14 @@ export function AuthView({
           </div>
 
           {/* Right Closed-Registration Login or First-Run Setup Card */}
-          <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 sm:p-9 flex flex-col justify-between space-y-6">
+          <div className="lg:col-span-6 rounded-[20px] border border-slate-200/90 dark:border-[#222230] bg-white dark:bg-[#14141c] p-7 sm:p-9 flex flex-col justify-between space-y-6 shadow-xl shadow-slate-900/5 dark:shadow-black/50 overflow-visible">
             <div className="space-y-5">
               <div>
-                <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-                  {needsSetup ? t.auth.setupTitle : `${t.auth.signInBtn} · ${storeName}`}
+                <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                  {needsSetup ? t.auth.setupTitle : t.welcome.loginCardTitle}
                 </h1>
-                <p className="text-sm text-slate-500 dark:text-slate-400 mt-1.5">
-                  {needsSetup ? t.auth.setupSubtitle : t.auth.signInSubtitle}
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-[#8c8c9e] mt-1.5">
+                  {needsSetup ? t.auth.setupSubtitle : t.welcome.loginCardSub}
                 </p>
               </div>
 
@@ -235,7 +235,7 @@ export function AuthView({
                 )}
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#8c8c9e] mb-1.5">
                     {t.auth.email}
                   </label>
                   <input
@@ -245,12 +245,12 @@ export function AuthView({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="name@company.co.tz"
-                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+                    className="w-full rounded-[10px] border border-slate-200 dark:border-[#2a2a3d] bg-slate-50 dark:bg-[#1e1e2b] px-4 py-3 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#5c5c72] outline-none transition-colors focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#8c8c9e] mb-1.5">
                     {t.auth.password}
                   </label>
                   <div className="relative">
@@ -261,12 +261,12 @@ export function AuthView({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••••"
-                      className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-3.5 pr-10 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+                      className="w-full rounded-[10px] border border-slate-200 dark:border-[#2a2a3d] bg-slate-50 dark:bg-[#1e1e2b] pl-4 pr-11 py-3 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#5c5c72] outline-none transition-colors focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
                       aria-label={showPassword ? t.auth.hidePassword : t.auth.showPassword}
                     >
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -332,22 +332,21 @@ export function AuthView({
                   </label>
                 )}
 
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 px-4 py-3 text-sm font-semibold text-white transition-colors"
-                >
-                  <Lock className="h-4 w-4" />
-                  <span>
-                    {needsSetup
-                      ? loading
-                        ? t.auth.settingUp
-                        : t.auth.setupBtn
-                      : loading
-                        ? t.auth.signingIn
-                        : t.auth.signInBtn}
-                  </span>
-                </button>
+                <div className="pt-1">
+                  <TetheredLoginButton
+                    isReady={
+                      needsSetup
+                        ? email.trim().length > 3 &&
+                          fullName.trim().length > 1 &&
+                          strength.valid &&
+                          password === confirmPassword
+                        : email.trim().length > 3 && password.trim().length > 3
+                    }
+                    loading={loading}
+                    label={needsSetup ? t.auth.setupBtn : t.auth.signInBtn}
+                    loadingLabel={needsSetup ? t.auth.settingUp : t.auth.signingIn}
+                  />
+                </div>
               </form>
             </div>
 

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="dpBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#05966b" />
+      <stop offset="100%" stop-color="#047857" />
+    </linearGradient>
+    <linearGradient id="dpArrow" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#a7f3d0" />
+      <stop offset="100%" stop-color="#6ee7b7" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#dpBg)" />
+  <!-- Shopping bag handle -->
+  <path d="M204 166v-14c0-28.7 23.3-52 52-52 24.4 0 44.9 16.8 50.5 39.5" fill="none" stroke="#ffffff" stroke-width="26" stroke-linecap="round" />
+  <!-- Smartphone body outline -->
+  <rect x="148" y="162" width="216" height="252" rx="34" fill="none" stroke="#ffffff" stroke-width="24" />
+  <!-- Top phone speaker notch -->
+  <rect x="218" y="162" width="76" height="24" rx="12" fill="#ffffff" />
+  <!-- Mint upward growth arrow -->
+  <path d="M256 232l58 66h-32l10 108c-22 8-48 8-72 0l10-108h-32z" fill="url(#dpArrow)" />
+</svg>

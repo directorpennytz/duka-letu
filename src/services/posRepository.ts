@@ -1135,7 +1135,7 @@ export const posRepository = {
   async resetSystemDataWithArchive(
     params: {
       scopes: ResetScopeKey[];
-      resetType: 'full' | 'partial';
+      resetType: 'full' | 'partial' | 'backup';
       label: string;
       notes: string;
     },
@@ -1151,12 +1151,35 @@ export const posRepository = {
           resetType: params.resetType,
           label: params.label,
           notes: params.notes,
-          confirmation: 'RESET',
+          confirmation: params.resetType === 'backup' ? 'BACKUP' : 'RESET',
         }),
       },
       lang
     );
     return res.archive;
+  },
+
+  async backupDataArchiveOnly(
+    params: {
+      scopes: ResetScopeKey[];
+      label: string;
+      notes: string;
+    },
+    lang: Language = 'en'
+  ): Promise<DataArchiveMetadata> {
+    return this.resetSystemDataWithArchive(
+      { ...params, resetType: 'backup' },
+      lang
+    );
+  },
+
+  async deleteDataArchive(archiveId: string, lang: Language = 'en'): Promise<void> {
+    if (isSupabaseConfigured) throw new Error('Not supported in Supabase mode.');
+    await apiRequest<{ ok: boolean }>(
+      `/api/admin/archives/${encodeURIComponent(archiveId)}`,
+      { method: 'DELETE' },
+      lang
+    );
   },
 
   async restoreDataArchive(

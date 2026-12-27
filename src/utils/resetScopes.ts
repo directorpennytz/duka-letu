@@ -1,4 +1,5 @@
-import { ArchiveCollectionName, ResetScopeKey } from '../types/database';
+import { ArchiveCollectionName, DataArchiveFull, ResetScopeKey } from '../types/database';
+import { sanitizeFilename, toSafeCsvCell } from './security';
 
 export const ALL_RESET_SCOPES: ResetScopeKey[] = [
   'sales',
@@ -106,7 +107,7 @@ export function chunkRecordsForArchive(
  * Triggers a safe browser download of an archive JSON file.
  */
 export function downloadJsonFile(filename: string, payload: unknown): void {
-  const safeName = `${filename.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'archive'}.json`;
+  const safeName = `${sanitizeFilename(filename)}.json`;
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json;charset=utf-8',
   });
@@ -114,6 +115,59 @@ export function downloadJsonFile(filename: string, payload: unknown): void {
   const a = document.createElement('a');
   a.href = url;
   a.download = safeName;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Flattens an archive snapshot into a formula-injection-safe CSV spreadsheet download.
+ */
+export function downloadArchiveCsv(archive: DataArchiveFull): void {
+  const safeFile = `${sanitizeFilename(archive.label || archive.id)}.csv`;
+  const allKeys = new Set<string>();
+  const flattenedRows: Array<{ collection: string; row: Record<string, unknown> }> = [];
+
+  for (const colName of ARCHIVE_RESTORE_ORDER) {
+    const rows = archive.data[colName] || [];
+    for (const row of rows) {
+      flattenedRows.push({ collection: colName, row });
+      for (const k of Object.keys(row)) {
+        if (k !== 'image_data_url' && k !== 'audio_data_url') {
+          allKeys.add(k);
+        }
+      }
+    }
+  }
+
+  const orderedKeys = ['id', ...Array.from(allKeys).filter((k) => k !== 'id').sort()];
+  const headers = ['_archive_collection', ...orderedKeys];
+
+  const lines: string[] = [
+    headers.map(toSafeCsvCell).join(','),
+    ...flattenedRows.map(({ collection, row }) => {
+      const cells = [
+        toSafeCsvCell(collection),
+        ...orderedKeys.map((k) => {
+          const v = row[k];
+          if (v === null || v === undefined) return toSafeCsvCell('');
+          if (typeof v === 'object') return toSafeCsvCell(JSON.stringify(v));
+          return toSafeCsvCell(v);
+        }),
+      ];
+      return cells.join(',');
+    }),
+  ];
+
+  const blob = new Blob([`\uFEFF${lines.join('\n')}`], {
+    type: 'text/csv;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = safeFile;
   a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();

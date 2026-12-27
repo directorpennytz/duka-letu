@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "DP TECHNOLOGY — Duka Kiganjani Mwako",
+  "short_name": "DP TECH",
+  "lang": "sw",
+  "description": "Duka Kiganjani Mwako — Mfumo wa Mauzo, Stoo, Oda za Wateja na Uhasibu kwa Kiswahili na Kiingereza.",
+  "theme_color": "#059669",
+  "background_color": "#05966b",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "scope": "/",
+  "start_url": "/",
+  "icons": [
+    {
+      "src": "/logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/logo-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
